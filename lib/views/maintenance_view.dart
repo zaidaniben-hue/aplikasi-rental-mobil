@@ -143,21 +143,23 @@ class _MaintenanceViewState extends State<MaintenanceView> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Monitoring & Perawatan Armada',
-                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppTheme.textPrimary, letterSpacing: -0.5),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        state.currentRole == UserRole.frontDesk
-                            ? 'Pencegahan kerusakan dan status unit (Mode Kasir: Hanya-baca)'
-                            : 'Pencegahan kerusakan, ambang batas odometer otomatis, dan pencatatan bengkel berkala',
-                        style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
-                      ),
-                    ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Monitoring & Perawatan Armada',
+                          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppTheme.textPrimary, letterSpacing: -0.5),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          state.currentRole == UserRole.frontDesk
+                              ? 'Pencegahan kerusakan dan status unit (Mode Kasir: Hanya-baca)'
+                              : 'Pencegahan kerusakan, ambang batas odometer otomatis, dan pencatatan bengkel berkala',
+                          style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                        ),
+                      ],
+                    ),
                   ),
                   if (state.currentRole != UserRole.frontDesk)
                     ElevatedButton.icon(
@@ -735,14 +737,14 @@ class _MaintenanceViewState extends State<MaintenanceView> {
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: [
-            const Color(0xFF1E3A8A).withValues(alpha: 0.35),
-            const Color(0xFF0F172A),
+            AppTheme.primary.withValues(alpha: 0.22),
+            AppTheme.surfaceInput,
           ],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFF3B82F6).withValues(alpha: 0.3)),
+        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.35)),
       ),
       child: isMobile
           ? Column(
@@ -753,15 +755,15 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                     Container(
                       padding: const EdgeInsets.all(6),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF3B82F6).withValues(alpha: 0.2),
+                        color: AppTheme.primary.withValues(alpha: 0.2),
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: const Icon(Icons.auto_awesome, color: Color(0xFF60A5FA), size: 16),
+                      child: const Icon(Icons.auto_awesome, color: AppTheme.primaryLight, size: 16),
                     ),
                     const SizedBox(width: 8),
                     const Text(
                       'AI Linear Regression Engine',
-                      style: TextStyle(color: Color(0xFF93C5FD), fontSize: 11, fontWeight: FontWeight.bold),
+                      style: TextStyle(color: AppTheme.primaryLight, fontSize: 11, fontWeight: FontWeight.bold),
                     ),
                     const Spacer(),
                     Container(
@@ -789,8 +791,8 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                   width: double.infinity,
                   child: OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFF93C5FD),
-                      side: const BorderSide(color: Color(0xFF3B82F6)),
+                      foregroundColor: AppTheme.primaryLight,
+                      side: const BorderSide(color: AppTheme.primary),
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
@@ -806,11 +808,11 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF3B82F6).withValues(alpha: 0.15),
+                    color: AppTheme.primary.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFF3B82F6).withValues(alpha: 0.3)),
+                    border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
                   ),
-                  child: const Icon(Icons.auto_awesome, color: Color(0xFF60A5FA), size: 22),
+                  child: const Icon(Icons.auto_awesome, color: AppTheme.primaryLight, size: 22),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -824,7 +826,7 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                         children: [
                           const Text(
                             'AI Predictive Cost Engine (Linear Regression)',
-                            style: TextStyle(color: Color(0xFF93C5FD), fontSize: 12, fontWeight: FontWeight.bold),
+                            style: TextStyle(color: AppTheme.primaryLight, fontSize: 12, fontWeight: FontWeight.bold),
                           ),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -857,7 +859,7 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                 const SizedBox(width: 10),
                 ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF2563EB),
+                    backgroundColor: AppTheme.primary,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -881,19 +883,19 @@ class _MaintenanceViewState extends State<MaintenanceView> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E293B).withValues(alpha: 0.6),
+        color: AppTheme.surfaceElevated.withValues(alpha: 0.6),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFF3B82F6).withValues(alpha: 0.25)),
+        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.25)),
       ),
       child: Row(
         children: [
           Container(
             padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
-              color: const Color(0xFF3B82F6).withValues(alpha: 0.15),
+              color: AppTheme.primary.withValues(alpha: 0.15),
               borderRadius: BorderRadius.circular(6),
             ),
-            child: const Icon(Icons.auto_awesome, size: 14, color: Color(0xFF60A5FA)),
+            child: const Icon(Icons.auto_awesome, size: 14, color: AppTheme.primaryLight),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -907,7 +909,7 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                   children: [
                     const Text(
                       'Prediksi Servis (Linear Regression):',
-                      style: TextStyle(fontSize: 11, color: Color(0xFF93C5FD), fontWeight: FontWeight.w600),
+                      style: TextStyle(fontSize: 11, color: AppTheme.primaryLight, fontWeight: FontWeight.w600),
                     ),
                     Text(
                       currency.format(predictedCost),
@@ -933,8 +935,8 @@ class _MaintenanceViewState extends State<MaintenanceView> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: const [
-                  Text('Simulasi', style: TextStyle(fontSize: 11, color: Color(0xFF60A5FA), fontWeight: FontWeight.bold)),
-                  Icon(Icons.chevron_right_rounded, size: 14, color: Color(0xFF60A5FA)),
+                  Text('Simulasi', style: TextStyle(fontSize: 11, color: AppTheme.primaryLight, fontWeight: FontWeight.bold)),
+                  Icon(Icons.chevron_right_rounded, size: 14, color: AppTheme.primaryLight),
                 ],
               ),
             ),
@@ -976,10 +978,10 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                             Container(
                               padding: const EdgeInsets.all(8),
                               decoration: BoxDecoration(
-                                color: const Color(0xFF3B82F6).withValues(alpha: 0.15),
+                                color: AppTheme.primary.withValues(alpha: 0.15),
                                 borderRadius: BorderRadius.circular(8),
                               ),
-                              child: const Icon(Icons.show_chart_rounded, color: Color(0xFF60A5FA), size: 20),
+                              child: const Icon(Icons.show_chart_rounded, color: AppTheme.primaryLight, size: 20),
                             ),
                             const SizedBox(width: 10),
                             const Text(
@@ -1014,7 +1016,7 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                           const SizedBox(height: 4),
                           Text(
                             lin.getFormulaString(),
-                            style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: Color(0xFF93C5FD), fontWeight: FontWeight.w600),
+                            style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: AppTheme.primaryLight, fontWeight: FontWeight.w600),
                           ),
                         ],
                       ),
@@ -1063,7 +1065,7 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                       min: 0,
                       max: 200000,
                       divisions: 200,
-                      activeColor: const Color(0xFF3B82F6),
+                      activeColor: AppTheme.primary,
                       onChanged: (val) => setDlgState(() => simKm = val),
                     ),
 
@@ -1079,7 +1081,7 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                       min: 1,
                       max: 15,
                       divisions: 28,
-                      activeColor: const Color(0xFF3B82F6),
+                      activeColor: AppTheme.primary,
                       onChanged: (val) => setDlgState(() => simAge = val),
                     ),
                     const SizedBox(height: 14),
@@ -1089,10 +1091,10 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
-                          colors: [const Color(0xFF1E3A8A).withValues(alpha: 0.3), const Color(0xFF0F172A)],
+                          colors: [AppTheme.primary.withValues(alpha: 0.22), AppTheme.surfaceInput],
                         ),
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFF3B82F6).withValues(alpha: 0.4)),
+                        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.4)),
                       ),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1100,14 +1102,14 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: const [
-                              Text('Hasil Proyeksi Biaya Servis:', style: TextStyle(fontSize: 11, color: Color(0xFF93C5FD))),
+                              Text('Hasil Proyeksi Biaya Servis:', style: TextStyle(fontSize: 11, color: AppTheme.primaryLight)),
                               SizedBox(height: 2),
                               Text('Rekomendasi Plafon Anggaran', style: TextStyle(fontSize: 10, color: AppTheme.textMuted)),
                             ],
                           ),
                           Text(
                             currency.format(estimatedCost),
-                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Color(0xFF60A5FA)),
+                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppTheme.primaryLight),
                           ),
                         ],
                       ),
@@ -1116,7 +1118,7 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                     SizedBox(
                       width: double.infinity,
                       child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+                        style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, foregroundColor: Colors.white),
                         onPressed: () => Navigator.pop(ctx),
                         child: const Text('Tutup Kalkulator'),
                       ),

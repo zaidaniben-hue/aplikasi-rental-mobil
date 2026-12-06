@@ -1,31 +1,30 @@
 import 'package:flutter/material.dart';
 
 class AppTheme {
-  // Dark Palette Colors
-  static const Color background = Color(0xFF0B1120); // Deep rich dark slate
-  static const Color sidebarBackground = Color(0xFF090D16); // Deepest dark for sidebar
-  static const Color surface = Color(0xFF131D31); // Card and section container
-  static const Color surfaceCard = Color(0xFF182235); // Elevated cards
-  static const Color surfaceElevated = Color(0xFF1E2C44); // Hover or highlighted containers
-  static const Color surfaceInput = Color(0xFF0F172A); // Text field and dropdown backgrounds
-  
-  static const Color border = Color(0xFF26354D); // Subtle borders
-  static const Color borderLight = Color(0xFF334665); // Active / hover borders
-  
-  // Vibrant Brand & Accent Colors
-  static const Color primary = Color(0xFF3B82F6); // Electric Blue
-  static const Color primaryHover = Color(0xFF2563EB);
-  static const Color accentIndigo = Color(0xFF6366F1); // Indigo
-  static const Color accentPurple = Color(0xFF8B5CF6); // Violet
+  // Dark Aquamarine Palette Colors
+  static const Color background = Color(0xFF061617); // Deep oceanic dark teal-aquamarine
+  static const Color sidebarBackground = Color(0xFF041011); // Deepest dark teal for sidebar
+  static const Color surface = Color(0xFF0B2224); // Card and section container
+  static const Color surfaceCard = Color(0xFF102B2E); // Elevated cards
+  static const Color surfaceElevated = Color(0xFF16383C); // Hover or highlighted containers
+  static const Color surfaceInput = Color(0xFF081C1E); // Text field and dropdown backgrounds
+
+  static const Color border = Color(0xFF1E484D); // Subtle seafoam borders
+
+  // Vibrant Aquamarine Brand & Accent Colors
+  static const Color primary = Color(0xFF0EA59A); // Vibrant Aquamarine
+  static const Color primaryLight = Color(0xFF5EEAD4); // Luminous Aquamarine highlight
+  static const Color accentIndigo = Color(0xFF2DD4BF); // Bright Seafoam Aquamarine
+  static const Color accentPurple = Color(0xFF38BDF8); // Lagoon Cyan
   static const Color success = Color(0xFF10B981); // Emerald Green
   static const Color warning = Color(0xFFF59E0B); // Amber
   static const Color danger = Color(0xFFEF4444); // Crimson / Red
-  
+
   // Typography Colors
-  static const Color textPrimary = Color(0xFFF8FAFC); // Main crisp white
-  static const Color textSecondary = Color(0xFFCBD5E1); // Subtitles / descriptions
-  static const Color textMuted = Color(0xFF94A3B8); // Captions / icons
-  static const Color textDim = Color(0xFF64748B); // Placeholders / disabled
+  static const Color textPrimary = Color(0xFFF0FDFA); // Crisp aqua-tinted white
+  static const Color textSecondary = Color(0xFFCCFBF1); // Subtitles / descriptions
+  static const Color textMuted = Color(0xFF7FB3AE); // Captions / icons
+  static const Color textDim = Color(0xFF4F7D79); // Placeholders / disabled
   
   // Material 3 Dark Theme
   static ThemeData get darkTheme {

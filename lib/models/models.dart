@@ -48,6 +48,43 @@ enum UserRole {
   const UserRole(this.code, this.label);
 }
 
+enum AppTabType {
+  dashboard('dashboard', 'Pusat Dasbor', 'Ringkasan operasional & metrik performa bisnis'),
+  fleet('fleet', 'Katalog Armada', 'Status unit kendaraan, ketersediaan & kesehatan armada'),
+  rental('rental', 'Transaksi Sewa', 'Kasir penyewaan, booking, serah terima & pelunasan'),
+  maintenance('maintenance', 'Jadwal Servis', 'Manajemen perawatan berkala, ganti oli & antrean bengkel'),
+  inspection('inspection', 'Log Kerusakan', 'Inspeksi fisik visual bodi kendaraan & catatan lecet'),
+  reports('reports', 'Laporan & Cloud', 'Laporan finansial, analisis omzet & sinkronisasi Supabase'),
+  aiAnalytics('aiAnalytics', 'AI & Analitik ML', 'Simulasi 4 algoritma machine learning (Linear, Logistic, NB, SVM)');
+
+  final String code;
+  final String defaultLabel;
+  final String description;
+  const AppTabType(this.code, this.defaultLabel, this.description);
+}
+
+class AppUser {
+  final String id;
+  final String username;
+  final String email;
+  final String fullName;
+  final String password;
+  final UserRole role;
+  final String avatarInitials;
+  final List<AppTabType> tabs;
+
+  AppUser({
+    required this.id,
+    required this.username,
+    required this.email,
+    required this.fullName,
+    required this.password,
+    required this.role,
+    String? avatarInitials,
+    required this.tabs,
+  }) : avatarInitials = avatarInitials ?? (fullName.isNotEmpty ? fullName[0].toUpperCase() : 'U');
+}
+
 class Vehicle {
   final String id;
   final String plateNumber;
@@ -135,6 +172,9 @@ class Customer {
   final String? ktpPhotoUrl;
   final bool isBlacklisted;
   final String? blacklistReason;
+  final DateTime? piiConsentAt;
+  final DateTime? retentionExpiresAt;
+  final bool isPiiAnonymized;
 
   Customer({
     required this.id,
@@ -147,6 +187,9 @@ class Customer {
     this.ktpPhotoUrl,
     this.isBlacklisted = false,
     this.blacklistReason,
+    this.piiConsentAt,
+    this.retentionExpiresAt,
+    this.isPiiAnonymized = false,
   });
 
   factory Customer.fromJson(Map<String, dynamic> json) {
@@ -161,6 +204,9 @@ class Customer {
       ktpPhotoUrl: json['ktp_photo_url']?.toString(),
       isBlacklisted: json['is_blacklisted'] ?? false,
       blacklistReason: json['blacklist_reason']?.toString(),
+      piiConsentAt: json['pii_consent_at'] != null ? DateTime.tryParse(json['pii_consent_at'].toString()) : null,
+      retentionExpiresAt: json['retention_expires_at'] != null ? DateTime.tryParse(json['retention_expires_at'].toString()) : null,
+      isPiiAnonymized: json['is_pii_anonymized'] ?? false,
     );
   }
 
@@ -175,6 +221,9 @@ class Customer {
     'ktp_photo_url': ktpPhotoUrl,
     'is_blacklisted': isBlacklisted,
     'blacklist_reason': blacklistReason,
+    if (piiConsentAt != null) 'pii_consent_at': piiConsentAt!.toIso8601String(),
+    if (retentionExpiresAt != null) 'retention_expires_at': retentionExpiresAt!.toIso8601String(),
+    'is_pii_anonymized': isPiiAnonymized,
   };
 }
 

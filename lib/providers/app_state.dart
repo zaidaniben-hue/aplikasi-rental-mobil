@@ -1,36 +1,172 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 import '../models/models.dart';
+import '../services/connectivity_service.dart';
+import '../services/local_cache_service.dart';
 import '../services/mock_data.dart';
+import '../services/privacy_security_service.dart';
 import '../services/supabase_service.dart';
 import '../services/machine_learning/ml_service.dart';
 
 class AppState extends ChangeNotifier {
+  final LocalCacheService _localCache;
+  final ConnectivityService _connectivity;
+  final SupabaseService _supabase;
+  final bool _enableAutoMonitor;
+
+  AppState({
+    LocalCacheService? localCacheService,
+    ConnectivityService? connectivityService,
+    SupabaseService? supabaseService,
+    bool enableAutoMonitor = true,
+  })  : _localCache = localCacheService ?? LocalCacheService(),
+        _connectivity = connectivityService ?? ConnectivityService(),
+        _supabase = supabaseService ?? SupabaseService(),
+        _enableAutoMonitor = enableAutoMonitor;
+
+  @override
+  void dispose() {
+    _connectivity.stopMonitoring();
+    super.dispose();
+  }
+  // Predefined System Users (Tab tetap untuk setiap pengguna sesuai pekerjaannya)
+  static final List<AppUser> initialUsers = [
+    AppUser(
+      id: 'usr-frontdesk-01',
+      username: 'kasir',
+      email: 'kasir@rentdesk.id',
+      fullName: 'Siti Kasir (Front Desk)',
+      password: 'rentdesk123',
+      role: UserRole.frontDesk,
+      avatarInitials: 'SK',
+      tabs: const [
+        AppTabType.dashboard,
+        AppTabType.fleet,
+        AppTabType.rental,
+        AppTabType.inspection,
+      ],
+    ),
+    AppUser(
+      id: 'usr-mechanic-01',
+      username: 'mekanik',
+      email: 'mekanik@rentdesk.id',
+      fullName: 'Bambang Bengkel (Mekanik)',
+      password: 'rentdesk123',
+      role: UserRole.mechanic,
+      avatarInitials: 'BB',
+      tabs: const [
+        AppTabType.maintenance,
+        AppTabType.fleet,
+        AppTabType.inspection,
+        AppTabType.aiAnalytics,
+      ],
+    ),
+    AppUser(
+      id: 'usr-manager-01',
+      username: 'owner',
+      email: 'owner@rentdesk.id',
+      fullName: 'Hendra Gunawan (Owner/Manajer)',
+      password: 'rentdesk123',
+      role: UserRole.manager,
+      avatarInitials: 'HG',
+      tabs: const [
+        AppTabType.dashboard,
+        AppTabType.fleet,
+        AppTabType.rental,
+        AppTabType.maintenance,
+        AppTabType.reports,
+        AppTabType.aiAnalytics,
+      ],
+    ),
+  ];
+
+  static List<AppTabType> getDefaultTabsForRole(UserRole role) {
+    switch (role) {
+      case UserRole.frontDesk:
+        return const [
+          AppTabType.dashboard,
+          AppTabType.fleet,
+          AppTabType.rental,
+          AppTabType.inspection,
+        ];
+      case UserRole.mechanic:
+        return const [
+          AppTabType.maintenance,
+          AppTabType.fleet,
+          AppTabType.inspection,
+          AppTabType.aiAnalytics,
+        ];
+      case UserRole.manager:
+        return const [
+          AppTabType.dashboard,
+          AppTabType.fleet,
+          AppTabType.rental,
+          AppTabType.maintenance,
+          AppTabType.reports,
+          AppTabType.aiAnalytics,
+        ];
+    }
+  }
+
+  final List<AppUser> _users = List.from(initialUsers);
+  List<AppUser> get users => List.unmodifiable(_users);
+
+  AppUser? _currentUser;
+  AppUser? get currentUser => _currentUser;
+
   // Authentication State
   bool _isAuthenticated = false;
   String _currentUsername = 'Kasir Utama';
-  String _currentUserEmail = 'kasir@rentdesk.id';
 
   bool get isAuthenticated => _isAuthenticated;
-  String get currentUsername => _currentUsername;
-  String get currentUserEmail => _currentUserEmail;
+  String get currentUsername => _currentUser?.fullName ?? _currentUsername;
 
   bool login({
     required String usernameOrEmail,
     required String password,
     required UserRole role,
   }) {
-    if (usernameOrEmail.trim().isEmpty || password.trim().isEmpty) {
+    final query = usernameOrEmail.trim().toLowerCase();
+    if (query.isEmpty || password.trim().isEmpty) {
       return false;
     }
+
+    // Cari user yang cocok berdasarkan email atau username
+    final matchIndex = _users.indexWhere(
+      (u) => u.email.toLowerCase() == query || u.username.toLowerCase() == query,
+    );
+
+    if (matchIndex != -1) {
+      _currentUser = _users[matchIndex];
+      _currentRole = _currentUser!.role;
+      _currentUsername = _currentUser!.fullName;
+    } else {
+      // User baru (custom) dibuatkan profil dengan tab tetap sesuai pekerjaannya/perannya
+      final name = usernameOrEmail.contains('@')
+          ? usernameOrEmail.split('@').first
+          : usernameOrEmail.trim();
+      final email = usernameOrEmail.contains('@')
+          ? usernameOrEmail.trim()
+          : '${usernameOrEmail.toLowerCase().replaceAll(' ', '')}@rentdesk.id';
+
+      final newUser = AppUser(
+        id: const Uuid().v4(),
+        username: name.toLowerCase(),
+        email: email,
+        fullName: name,
+        password: password,
+        role: role,
+        tabs: getDefaultTabsForRole(role),
+      );
+      _users.add(newUser);
+      _currentUser = newUser;
+      _currentRole = role;
+      _currentUsername = name;
+    }
+
     _isAuthenticated = true;
-    _currentRole = role;
-    _currentUsername = usernameOrEmail.contains('@')
-        ? usernameOrEmail.split('@').first
-        : usernameOrEmail.trim();
-    _currentUserEmail = usernameOrEmail.contains('@')
-        ? usernameOrEmail.trim()
-        : '${usernameOrEmail.toLowerCase().replaceAll(' ', '')}@rentdesk.id';
+    _currentTabIndex = 0;
     notifyListeners();
     return true;
   }
@@ -43,12 +179,31 @@ class AppState extends ChangeNotifier {
 
   // Active User Role
   UserRole _currentRole = UserRole.frontDesk;
-  UserRole get currentRole => _currentRole;
+  UserRole get currentRole => _currentUser?.role ?? _currentRole;
 
-  void setRole(UserRole role) {
-    _currentRole = role;
+  void switchUser(AppUser user) {
+    _currentUser = user;
+    _currentRole = user.role;
+    _currentUsername = user.fullName;
     _currentTabIndex = 0;
     notifyListeners();
+  }
+
+  // Tab Sistem Tetap per Pengguna sesuai Pekerjaannya
+  List<AppTabType> get activeTabs {
+    if (_currentUser != null && _currentUser!.tabs.isNotEmpty) {
+      return List.unmodifiable(_currentUser!.tabs);
+    }
+    return getDefaultTabsForRole(currentRole);
+  }
+
+  bool navigateToTab(AppTabType tabType) {
+    final idx = activeTabs.indexOf(tabType);
+    if (idx != -1) {
+      setTabIndex(idx);
+      return true;
+    }
+    return false;
   }
 
   // Active Tab Index
@@ -60,15 +215,59 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Supabase Sync Status
+  // Supabase & Offline-First Sync Status
   bool _isSyncing = false;
   bool get isSyncing => _isSyncing;
+
+  bool _isOnline = true;
+  bool _isOfflineModeForced = false;
+  bool _isLoadedFromCache = false;
+  DateTime? _lastCachedAt;
+
+  bool get isOnline => _isOnline && !_isOfflineModeForced;
+  bool get isOfflineModeForced => _isOfflineModeForced;
+  bool get isLoadedFromCache => _isLoadedFromCache;
+  DateTime? get lastCachedAt => _lastCachedAt;
+
+  final List<SyncOperation> _pendingSyncQueue = [];
+  List<SyncOperation> get pendingSyncQueue => List.unmodifiable(_pendingSyncQueue);
+  int get pendingSyncCount => _pendingSyncQueue.length;
 
   DateTime? _lastSyncTime;
   DateTime? get lastSyncTime => _lastSyncTime;
 
   String? _syncError;
   String? get syncError => _syncError;
+
+  // Role-Based PII & Retention Helpers
+  bool get canViewCustomerPii => PrivacySecurityService.canViewCustomerPii(currentRole);
+  bool get canManageRetention => PrivacySecurityService.canManageRetention(currentRole);
+  int get expiredRetentionCount =>
+      _customers.where((c) => PrivacySecurityService.isRetentionExpired(c)).length;
+  int get anonymizedCustomerCount =>
+      _customers.where((c) => c.isPiiAnonymized).length;
+
+  Future<void> setOfflineModeForced(bool forced) async {
+    _isOfflineModeForced = forced;
+    notifyListeners();
+    if (!forced) {
+      await checkConnectivityAndSync();
+    }
+  }
+
+  Future<void> checkConnectivityAndSync() async {
+    if (_isOfflineModeForced) {
+      _isOnline = false;
+      notifyListeners();
+      return;
+    }
+    final reachable = await _connectivity.checkOnline();
+    _isOnline = reachable;
+    notifyListeners();
+    if (reachable) {
+      await syncWithSupabase();
+    }
+  }
 
   // Data Collections
   List<Vehicle> _vehicles = [];
@@ -171,20 +370,13 @@ class AppState extends ChangeNotifier {
     return defectCount;
   }
 
-  // Selected Items for Master-Detail Views
+  // Selected Item for Master-Detail View
   Vehicle? _selectedVehicle;
-  Rental? _selectedRental;
 
   Vehicle? get selectedVehicle => _selectedVehicle;
-  Rental? get selectedRental => _selectedRental;
 
   void selectVehicle(Vehicle? v) {
     _selectedVehicle = v;
-    notifyListeners();
-  }
-
-  void selectRental(Rental? r) {
-    _selectedRental = r;
     notifyListeners();
   }
 
@@ -244,15 +436,14 @@ class AppState extends ChangeNotifier {
     }).toList();
   }
 
-  // Initialize Data
-  void loadInitialData() {
-    // 1. Instant local baseline render
+  // Initialize Data (Offline-First: Immediate baseline -> Local Cache -> Auto-Sync)
+  Future<void> loadInitialData() async {
+    // 1. Instant local baseline render so UI never blocks
     _vehicles = SeedData.getVehicles();
     _customers = SeedData.getCustomers();
     _maintenanceRules = SeedData.getMaintenanceRules();
     _rentals = SeedData.getRentals(_vehicles, _customers);
 
-    // Initial inspection for active rental
     if (_rentals.isNotEmpty) {
       final activeRental = _rentals.first;
       _inspections.add(
@@ -283,30 +474,238 @@ class AppState extends ChangeNotifier {
     if (_vehicles.isNotEmpty) {
       _selectedVehicle = _vehicles.first;
     }
-    if (_rentals.isNotEmpty) {
-      _selectedRental = _rentals.first;
-    }
 
     evaluateAllMaintenance();
     reTrainMlModels();
     notifyListeners();
 
-    // 2. Connect & sync live with Supabase in background
-    syncWithSupabase();
+    // 2. Restore persisted offline-first snapshot & pending sync queue if present
+    await _restoreFromLocalCache();
+
+    // 3. Start connectivity monitor for automatic sync when returning online
+    if (_enableAutoMonitor) {
+      _connectivity.startMonitoring(
+        onStatusChanged: (online) {
+          _isOnline = online;
+          notifyListeners();
+          if (online && !_isOfflineModeForced) {
+            syncWithSupabase();
+          }
+        },
+      );
+    }
+
+    // 4. Probe connectivity & sync with Supabase in background
+    await checkConnectivityAndSync();
   }
 
-  // Live Two-Way Sync with Supabase Database
+  Future<void> _restoreFromLocalCache() async {
+    final snapshot = await _localCache.loadSnapshot();
+    final queue = await _localCache.loadQueue();
+
+    _pendingSyncQueue
+      ..clear()
+      ..addAll(queue);
+
+    if (snapshot != null && snapshot.vehicles.isNotEmpty) {
+      _vehicles = snapshot.vehicles;
+      if (snapshot.customers.isNotEmpty) _customers = snapshot.customers;
+      if (snapshot.maintenanceRules.isNotEmpty) _maintenanceRules = snapshot.maintenanceRules;
+      _rentals = snapshot.rentals;
+      _inspections
+        ..clear()
+        ..addAll(snapshot.inspections);
+      _lastCachedAt = snapshot.cachedAt;
+      _lastSyncTime = snapshot.lastSyncedAt;
+      _isLoadedFromCache = true;
+
+      _selectedVehicle = _vehicles.firstWhere(
+        (v) => v.id == _selectedVehicle?.id,
+        orElse: () => _vehicles.first,
+      );
+
+      evaluateAllMaintenance();
+      reTrainMlModels();
+      notifyListeners();
+    } else {
+      await _persistSnapshotToCache();
+    }
+  }
+
+  Future<void> _persistSnapshotToCache() async {
+    _lastCachedAt = DateTime.now();
+    await _localCache.saveSnapshot(
+      vehicles: _vehicles,
+      customers: _customers,
+      maintenanceRules: _maintenanceRules,
+      rentals: _rentals,
+      inspections: _inspections,
+      lastSyncedAt: _lastSyncTime,
+    );
+  }
+
+  Future<void> _enqueueAndAttemptSync(SyncOperation operation) async {
+    _pendingSyncQueue.add(operation);
+    await _persistSnapshotToCache();
+    await _localCache.saveQueue(_pendingSyncQueue);
+    notifyListeners();
+
+    if (isOnline && _supabase.isConnected) {
+      await flushPendingSyncQueue();
+    }
+  }
+
+  /// Flushes queued offline operations to Supabase in FIFO order.
+  Future<int> flushPendingSyncQueue() async {
+    if (_isOfflineModeForced || !_supabase.isConnected || _pendingSyncQueue.isEmpty) {
+      return 0;
+    }
+
+    final reachable = await _connectivity.checkOnline();
+    _isOnline = reachable;
+    if (!reachable) {
+      notifyListeners();
+      return 0;
+    }
+
+    int flushed = 0;
+    final remaining = <SyncOperation>[];
+    bool stopOnFailure = false;
+
+    for (final op in _pendingSyncQueue) {
+      if (stopOnFailure) {
+        remaining.add(op);
+        continue;
+      }
+
+      final ok = await _executeSyncOperation(op);
+      if (ok) {
+        flushed++;
+      } else {
+        remaining.add(
+          op.copyWith(
+            retryCount: op.retryCount + 1,
+            lastError: 'Koneksi tidak stabil saat mengirim ${op.type.label}',
+          ),
+        );
+        stopOnFailure = true;
+      }
+    }
+
+    _pendingSyncQueue
+      ..clear()
+      ..addAll(remaining);
+    await _localCache.saveQueue(_pendingSyncQueue);
+    if (flushed > 0 && _pendingSyncQueue.isEmpty) {
+      _lastSyncTime = DateTime.now();
+      await _persistSnapshotToCache();
+    }
+    notifyListeners();
+    return flushed;
+  }
+
+  Future<bool> _executeSyncOperation(SyncOperation op) async {
+    switch (op.type) {
+      case SyncOperationType.createBooking:
+        final rental = Rental.fromJson(Map<String, dynamic>.from(op.payload['rental']));
+        final okRental = await _supabase.insertRental(rental);
+        if (!okRental) return false;
+        final vehicleStatusCode = op.payload['vehicle_status']?.toString();
+        if (vehicleStatusCode != null) {
+          final status = VehicleStatus.fromString(vehicleStatusCode);
+          return _supabase.updateVehicleStatus(rental.vehicleId, status);
+        }
+        return true;
+
+      case SyncOperationType.checkOut:
+        final inspection = Inspection.fromJson(Map<String, dynamic>.from(op.payload['inspection']));
+        final rental = Rental.fromJson(Map<String, dynamic>.from(op.payload['rental']));
+        final odo = (op.payload['odometer'] as num?)?.toInt();
+        final okInsp = await _supabase.insertInspection(inspection);
+        if (!okInsp) return false;
+        final okRental = await _supabase.updateRental(rental);
+        if (!okRental) return false;
+        return _supabase.updateVehicleStatus(rental.vehicleId, VehicleStatus.disewa, odometer: odo);
+
+      case SyncOperationType.checkIn:
+        final inspection = Inspection.fromJson(Map<String, dynamic>.from(op.payload['inspection']));
+        final rental = Rental.fromJson(Map<String, dynamic>.from(op.payload['rental']));
+        final status = VehicleStatus.fromString(op.payload['vehicle_status']?.toString() ?? 'TERSEDIA');
+        final odo = (op.payload['odometer'] as num?)?.toInt();
+        final okInsp = await _supabase.insertInspection(inspection);
+        if (!okInsp) return false;
+        final okRental = await _supabase.updateRental(rental);
+        if (!okRental) return false;
+        return _supabase.updateVehicleStatus(rental.vehicleId, status, odometer: odo);
+
+      case SyncOperationType.completeMaintenance:
+        final vehicleId = op.payload['vehicle_id'].toString();
+        final serviceType = op.payload['service_type'].toString();
+        final odometer = (op.payload['odometer'] as num).toInt();
+        final workshopName = op.payload['workshop_name'].toString();
+        final cost = (op.payload['cost'] as num).toDouble();
+        final ruleId = op.payload['rule_id']?.toString();
+        final logId = op.payload['log_id'].toString();
+        final completedDate = DateTime.tryParse(op.payload['completed_date']?.toString() ?? '') ?? DateTime.now();
+
+        final okVehicle = await _supabase.updateVehicleStatus(vehicleId, VehicleStatus.tersedia, odometer: odometer);
+        if (!okVehicle) return false;
+        await _supabase.updateMaintenanceRule(
+          vehicleId: vehicleId,
+          serviceType: serviceType,
+          lastServiceKm: odometer,
+          lastServiceDate: completedDate,
+        );
+        return _supabase.logMaintenance(
+          id: logId,
+          vehicleId: vehicleId,
+          ruleId: ruleId,
+          serviceType: serviceType,
+          workshopName: workshopName,
+          odometerAtService: odometer,
+          totalCost: cost,
+        );
+
+      case SyncOperationType.upsertVehicle:
+        final vehicle = Vehicle.fromJson(Map<String, dynamic>.from(op.payload['vehicle']));
+        return _supabase.upsertVehicle(vehicle);
+
+      case SyncOperationType.upsertCustomer:
+        final customer = Customer.fromJson(Map<String, dynamic>.from(op.payload['customer']));
+        return _supabase.upsertCustomer(customer);
+
+      case SyncOperationType.anonymizeCustomerPii:
+        final customerId = op.payload['customer_id'].toString();
+        return _supabase.anonymizeCustomerPii(customerId);
+    }
+  }
+
+  // Live Two-Way Sync with Supabase Database (Push pending queue -> Pull remote -> Cache)
   Future<void> syncWithSupabase() async {
-    final supabase = SupabaseService();
-    if (!supabase.isConnected) return;
+    if (_isOfflineModeForced || !_supabase.isConnected) {
+      _isOnline = false;
+      await _persistSnapshotToCache();
+      notifyListeners();
+      return;
+    }
 
     _isSyncing = true;
     _syncError = null;
     notifyListeners();
 
     try {
-      // Auto-seed Supabase database if tables are currently empty
-      await supabase.seedDatabaseIfEmpty(
+      // 1. Flush any offline operations queued in garage/parking dead zones first
+      if (_pendingSyncQueue.isNotEmpty) {
+        await flushPendingSyncQueue();
+      }
+
+      if (_pendingSyncQueue.isNotEmpty || !isOnline) {
+        _syncError = 'Sebagian data masih tertunda di antrean lokal (${_pendingSyncQueue.length} item).';
+        return;
+      }
+
+      // 2. Auto-seed Supabase database if tables are currently empty
+      await _supabase.seedDatabaseIfEmpty(
         vehicles: _vehicles,
         customers: _customers,
         rules: _maintenanceRules,
@@ -314,12 +713,12 @@ class AppState extends ChangeNotifier {
         inspections: _inspections,
       );
 
-      // Fetch live data from Supabase tables
-      final remoteVehicles = await supabase.fetchVehicles();
-      final remoteCustomers = await supabase.fetchCustomers();
-      final remoteRules = await supabase.fetchMaintenanceRules();
-      final remoteRentals = await supabase.fetchRentals();
-      final remoteInspections = await supabase.fetchInspections();
+      // 3. Fetch live data from Supabase tables
+      final remoteVehicles = await _supabase.fetchVehicles();
+      final remoteCustomers = await _supabase.fetchCustomers();
+      final remoteRules = await _supabase.fetchMaintenanceRules();
+      final remoteRentals = await _supabase.fetchRentals();
+      final remoteInspections = await _supabase.fetchInspections();
 
       if (remoteVehicles.isNotEmpty) {
         _vehicles = remoteVehicles;
@@ -332,7 +731,6 @@ class AppState extends ChangeNotifier {
       }
       if (remoteRentals.isNotEmpty) {
         _rentals = remoteRentals;
-        // Relink vehicle and customer references if not joined
         for (final r in _rentals) {
           r.vehicle ??= _vehicles.where((v) => v.id == r.vehicleId).firstOrNull;
           r.customer ??= _customers.where((c) => c.id == r.customerId).firstOrNull;
@@ -343,23 +741,17 @@ class AppState extends ChangeNotifier {
         _inspections.addAll(remoteInspections);
       }
 
-      // Re-evaluate selections & health
       if (_vehicles.isNotEmpty) {
         _selectedVehicle = _vehicles.firstWhere(
           (v) => v.id == _selectedVehicle?.id,
           orElse: () => _vehicles.first,
         );
       }
-      if (_rentals.isNotEmpty) {
-        _selectedRental = _rentals.firstWhere(
-          (r) => r.id == _selectedRental?.id,
-          orElse: () => _rentals.first,
-        );
-      }
 
       evaluateAllMaintenance();
       reTrainMlModels();
       _lastSyncTime = DateTime.now();
+      await _persistSnapshotToCache();
     } catch (e) {
       _syncError = e.toString();
       debugPrint('Supabase synchronization error: $e');
@@ -461,11 +853,18 @@ class AppState extends ChangeNotifier {
 
     notifyListeners();
 
-    // Persist asynchronously to Supabase
-    SupabaseService().insertRental(newRental);
-    if (vehicle.status == VehicleStatus.booking) {
-      SupabaseService().updateVehicleStatus(vehicleId, VehicleStatus.booking);
-    }
+    // Persist locally first & queue for sync (offline-first)
+    unawaited(_enqueueAndAttemptSync(
+      SyncOperation(
+        id: const Uuid().v4(),
+        type: SyncOperationType.createBooking,
+        payload: {
+          'rental': newRental.toJson(),
+          if (vehicle.status == VehicleStatus.booking) 'vehicle_status': VehicleStatus.booking.code,
+        },
+        createdAt: DateTime.now(),
+      ),
+    ));
 
     return null; // Success
   }
@@ -510,10 +909,19 @@ class AppState extends ChangeNotifier {
 
     notifyListeners();
 
-    // Persist asynchronously to Supabase
-    SupabaseService().insertInspection(inspection);
-    SupabaseService().updateRental(rental);
-    SupabaseService().updateVehicleStatus(vehicle.id, VehicleStatus.disewa, odometer: odometerStart);
+    // Persist locally first & queue for sync (offline-first handover in garage/basement)
+    unawaited(_enqueueAndAttemptSync(
+      SyncOperation(
+        id: const Uuid().v4(),
+        type: SyncOperationType.checkOut,
+        payload: {
+          'inspection': inspection.toJson(),
+          'rental': rental.toJson(),
+          'odometer': odometerStart,
+        },
+        createdAt: DateTime.now(),
+      ),
+    ));
 
     return null; // Success
   }
@@ -622,10 +1030,20 @@ class AppState extends ChangeNotifier {
     evaluateAllMaintenance();
     notifyListeners();
 
-    // Persist asynchronously to Supabase
-    SupabaseService().insertInspection(inspection);
-    SupabaseService().updateRental(rental);
-    SupabaseService().updateVehicleStatus(vehicle.id, vehicle.status, odometer: odometerEnd);
+    // Persist locally first & queue for sync (offline-first check-in in garage/parking)
+    unawaited(_enqueueAndAttemptSync(
+      SyncOperation(
+        id: const Uuid().v4(),
+        type: SyncOperationType.checkIn,
+        payload: {
+          'inspection': inspection.toJson(),
+          'rental': rental.toJson(),
+          'vehicle_status': vehicle.status.code,
+          'odometer': odometerEnd,
+        },
+        createdAt: DateTime.now(),
+      ),
+    ));
 
     return {
       'success': true,
@@ -752,23 +1170,25 @@ class AppState extends ChangeNotifier {
     evaluateAllMaintenance();
     notifyListeners();
 
-    // Persist asynchronously to Supabase
-    SupabaseService().updateVehicleStatus(vehicleId, VehicleStatus.tersedia, odometer: completedOdometer);
-    SupabaseService().updateMaintenanceRule(
-      vehicleId: vehicleId,
-      serviceType: serviceType,
-      lastServiceKm: completedOdometer,
-      lastServiceDate: DateTime.now(),
-    );
-    SupabaseService().logMaintenance(
-      id: const Uuid().v4(),
-      vehicleId: vehicleId,
-      ruleId: matchingRule?.id,
-      serviceType: serviceType,
-      workshopName: workshopName,
-      odometerAtService: completedOdometer,
-      totalCost: cost,
-    );
+    final completedDate = DateTime.now();
+    // Persist locally first & queue for sync (offline-first mechanic workshop update)
+    unawaited(_enqueueAndAttemptSync(
+      SyncOperation(
+        id: const Uuid().v4(),
+        type: SyncOperationType.completeMaintenance,
+        payload: {
+          'log_id': const Uuid().v4(),
+          'vehicle_id': vehicleId,
+          'rule_id': matchingRule?.id,
+          'service_type': serviceType,
+          'workshop_name': workshopName,
+          'odometer': completedOdometer,
+          'cost': cost,
+          'completed_date': completedDate.toIso8601String(),
+        },
+        createdAt: completedDate,
+      ),
+    ));
   }
 
   // Add new vehicle
@@ -777,16 +1197,92 @@ class AppState extends ChangeNotifier {
     evaluateAllMaintenance();
     notifyListeners();
 
-    // Persist asynchronously to Supabase
-    SupabaseService().upsertVehicle(v);
+    unawaited(_enqueueAndAttemptSync(
+      SyncOperation(
+        id: const Uuid().v4(),
+        type: SyncOperationType.upsertVehicle,
+        payload: {'vehicle': v.toJson()},
+        createdAt: DateTime.now(),
+      ),
+    ));
   }
 
-  // Add new customer
+  // Add new customer (with default 365-day PDP retention expiry)
   void addCustomer(Customer c) {
-    _customers.add(c);
+    final protectedCustomer = Customer(
+      id: c.id,
+      nik: c.nik,
+      fullName: c.fullName,
+      simNumber: c.simNumber,
+      phoneNumber: c.phoneNumber,
+      email: c.email,
+      address: c.address,
+      ktpPhotoUrl: c.ktpPhotoUrl,
+      isBlacklisted: c.isBlacklisted,
+      blacklistReason: c.blacklistReason,
+      piiConsentAt: c.piiConsentAt ?? DateTime.now(),
+      retentionExpiresAt: c.retentionExpiresAt ?? PrivacySecurityService.computeRetentionExpiry(),
+      isPiiAnonymized: c.isPiiAnonymized,
+    );
+    _customers.add(protectedCustomer);
     notifyListeners();
 
-    // Persist asynchronously to Supabase
-    SupabaseService().upsertCustomer(c);
+    unawaited(_enqueueAndAttemptSync(
+      SyncOperation(
+        id: const Uuid().v4(),
+        type: SyncOperationType.upsertCustomer,
+        payload: {'customer': protectedCustomer.toJson()},
+        createdAt: DateTime.now(),
+      ),
+    ));
+  }
+
+  // Anonymize a customer's sensitive PII (NIK, SIM, Phone, Address, KTP URL)
+  String? anonymizeCustomerPii(String customerId) {
+    if (!canManageRetention) {
+      return 'AKSES DITOLAK: Hanya Manajer/Owner yang berwenang menganonimkan PII pelanggan.';
+    }
+    final hasActiveRental = _rentals.any(
+      (r) => r.customerId == customerId && (r.rentalStatus == 'BOOKED' || r.rentalStatus == 'ACTIVE'),
+    );
+    if (hasActiveRental) {
+      return 'Pelanggan masih memiliki transaksi sewa aktif/booking.';
+    }
+
+    final idx = _customers.indexWhere((c) => c.id == customerId);
+    if (idx == -1) return 'Pelanggan tidak ditemukan.';
+    if (_customers[idx].isPiiAnonymized) return null;
+
+    final anonymized = PrivacySecurityService.anonymizeCustomer(_customers[idx]);
+    _customers[idx] = anonymized;
+    for (final r in _rentals) {
+      if (r.customerId == customerId) {
+        r.customer = anonymized;
+      }
+    }
+    notifyListeners();
+
+    unawaited(_enqueueAndAttemptSync(
+      SyncOperation(
+        id: const Uuid().v4(),
+        type: SyncOperationType.anonymizeCustomerPii,
+        payload: {'customer_id': customerId},
+        createdAt: DateTime.now(),
+      ),
+    ));
+    return null;
+  }
+
+  // Purge all customers whose 365-day PII retention period has expired
+  int purgeExpiredCustomerPii() {
+    if (!canManageRetention) return 0;
+    int purged = 0;
+    for (final customer in List<Customer>.from(_customers)) {
+      if (PrivacySecurityService.isRetentionExpired(customer)) {
+        final err = anonymizeCustomerPii(customer.id);
+        if (err == null) purged++;
+      }
+    }
+    return purged;
   }
 }

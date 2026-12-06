@@ -6,6 +6,8 @@ class SupabaseService {
   static final SupabaseService _instance = SupabaseService._internal();
   factory SupabaseService() => _instance;
   SupabaseService._internal();
+  @visibleForTesting
+  SupabaseService.forTesting();
 
   SupabaseClient? _client;
   bool _isInitialized = false;
@@ -199,89 +201,127 @@ class SupabaseService {
   // ==========================================
 
   /// Upsert Vehicle
-  Future<void> upsertVehicle(Vehicle vehicle) async {
-    if (!isConnected) return;
+  Future<bool> upsertVehicle(Vehicle vehicle) async {
+    if (!isConnected) return false;
     try {
       await client.from('vehicles').upsert(vehicle.toJson());
+      return true;
     } catch (e) {
       debugPrint('Supabase upsertVehicle error: $e');
+      return false;
     }
   }
 
   /// Update Vehicle Status & Odometer
-  Future<void> updateVehicleStatus(String vehicleId, VehicleStatus status, {int? odometer}) async {
-    if (!isConnected) return;
+  Future<bool> updateVehicleStatus(String vehicleId, VehicleStatus status, {int? odometer}) async {
+    if (!isConnected) return false;
     try {
       final Map<String, dynamic> data = {'status': status.code};
       if (odometer != null) {
         data['odometer_current'] = odometer;
       }
       await client.from('vehicles').update(data).eq('id', vehicleId);
+      return true;
     } catch (e) {
       debugPrint('Supabase updateVehicleStatus error: $e');
+      return false;
     }
   }
 
   /// Upsert Customer
-  Future<void> upsertCustomer(Customer customer) async {
-    if (!isConnected) return;
+  Future<bool> upsertCustomer(Customer customer) async {
+    if (!isConnected) return false;
     try {
       await client.from('customers').upsert(customer.toJson());
+      return true;
     } catch (e) {
       debugPrint('Supabase upsertCustomer error: $e');
+      return false;
+    }
+  }
+
+  /// Anonymize Customer PII on Supabase (UU PDP Data Retention / Right-to-Erasure)
+  Future<bool> anonymizeCustomerPii(String customerId) async {
+    if (!isConnected) return false;
+    try {
+      await client.rpc('anonymize_customer_pii', params: {'p_customer_id': customerId});
+      return true;
+    } catch (e) {
+      debugPrint('Supabase anonymizeCustomerPii error: $e');
+      return false;
+    }
+  }
+
+  /// Purge all expired customer PII records on Supabase
+  Future<int> purgeExpiredCustomerPii() async {
+    if (!isConnected) return 0;
+    try {
+      final result = await client.rpc('purge_expired_customer_pii');
+      return (result as num?)?.toInt() ?? 0;
+    } catch (e) {
+      debugPrint('Supabase purgeExpiredCustomerPii error: $e');
+      return 0;
     }
   }
 
   /// Insert Rental
-  Future<void> insertRental(Rental rental) async {
-    if (!isConnected) return;
+  Future<bool> insertRental(Rental rental) async {
+    if (!isConnected) return false;
     try {
       await client.from('rentals').insert(rental.toJson());
+      return true;
     } catch (e) {
       debugPrint('Supabase insertRental error: $e');
+      return false;
     }
   }
 
   /// Update Rental
-  Future<void> updateRental(Rental rental) async {
-    if (!isConnected) return;
+  Future<bool> updateRental(Rental rental) async {
+    if (!isConnected) return false;
     try {
       await client.from('rentals').update(rental.toJson()).eq('id', rental.id);
+      return true;
     } catch (e) {
       debugPrint('Supabase updateRental error: $e');
+      return false;
     }
   }
 
   /// Insert Inspection
-  Future<void> insertInspection(Inspection inspection) async {
-    if (!isConnected) return;
+  Future<bool> insertInspection(Inspection inspection) async {
+    if (!isConnected) return false;
     try {
       await client.from('inspections').insert(inspection.toJson());
+      return true;
     } catch (e) {
       debugPrint('Supabase insertInspection error: $e');
+      return false;
     }
   }
 
   /// Update Maintenance Rule after service
-  Future<void> updateMaintenanceRule({
+  Future<bool> updateMaintenanceRule({
     required String vehicleId,
     required String serviceType,
     required int lastServiceKm,
     required DateTime lastServiceDate,
   }) async {
-    if (!isConnected) return;
+    if (!isConnected) return false;
     try {
       await client.from('maintenance_rules').update({
         'last_service_km': lastServiceKm,
         'last_service_date': lastServiceDate.toIso8601String().substring(0, 10),
       }).eq('vehicle_id', vehicleId).eq('service_type', serviceType);
+      return true;
     } catch (e) {
       debugPrint('Supabase updateMaintenanceRule error: $e');
+      return false;
     }
   }
 
   /// Log Physical Maintenance to maintenance_logs
-  Future<void> logMaintenance({
+  Future<bool> logMaintenance({
     required String id,
     required String vehicleId,
     String? ruleId,
@@ -291,7 +331,7 @@ class SupabaseService {
     required double totalCost,
     String? description,
   }) async {
-    if (!isConnected) return;
+    if (!isConnected) return false;
     try {
       await client.from('maintenance_logs').insert({
         'id': id,
@@ -306,8 +346,10 @@ class SupabaseService {
         'description': description ?? 'Perawatan berkala armada',
         'status': 'COMPLETED',
       });
+      return true;
     } catch (e) {
       debugPrint('Supabase logMaintenance error: $e');
+      return false;
     }
   }
 

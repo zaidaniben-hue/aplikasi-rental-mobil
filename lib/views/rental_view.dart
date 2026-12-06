@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../providers/app_state.dart';
+import '../services/privacy_security_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/quick_action_dialogs.dart';
 import '../widgets/thermal_receipt_dialog.dart';
@@ -355,7 +356,7 @@ class _RentalViewState extends State<RentalView> {
                                     ),
                                     const SizedBox(height: 4),
                                     Text(
-                                      'Penyewa: ${rental.customer?.fullName ?? '-'} • ${rental.customer?.phoneNumber ?? ''}',
+                                      'Penyewa: ${rental.customer?.fullName ?? '-'} • ${rental.customer != null ? PrivacySecurityService.formatPhoneForRole(rental.customer!, state.currentRole) : ''}',
                                       style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                                     ),
                                     const SizedBox(height: 4),
@@ -473,7 +474,7 @@ class _RentalViewState extends State<RentalView> {
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
-                                          '${rental.customer?.fullName ?? '-'} • ${rental.customer?.phoneNumber ?? ''}',
+                                          '${rental.customer?.fullName ?? '-'} • ${rental.customer != null ? PrivacySecurityService.formatPhoneForRole(rental.customer!, state.currentRole) : ''}',
                                           style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                                         ),
                                         const SizedBox(height: 6),
@@ -785,7 +786,7 @@ class _RentalViewState extends State<RentalView> {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1E293B),
+                  color: AppTheme.surfaceElevated,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: AppTheme.border),
                 ),
@@ -841,7 +842,14 @@ class _RentalViewState extends State<RentalView> {
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) {
+        bool revealPii = false;
+        return StatefulBuilder(
+          builder: (ctx, setDlgState) {
+            final nikText = PrivacySecurityService.formatNikForRole(customer, state.currentRole, revealed: revealPii);
+            final simText = PrivacySecurityService.formatSimForRole(customer, state.currentRole, revealed: revealPii);
+
+            return AlertDialog(
         backgroundColor: AppTheme.surfaceCard,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: AppTheme.border)),
         title: Row(
@@ -876,13 +884,39 @@ class _RentalViewState extends State<RentalView> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(customer.fullName, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: AppTheme.textPrimary)),
-                        Text('NIK: ${customer.nik} • SIM: ${customer.simNumber}', style: const TextStyle(fontSize: 11, color: AppTheme.textMuted)),
-                      ],
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(customer.fullName, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: AppTheme.textPrimary)),
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  'NIK: $nikText • SIM: $simText',
+                                  style: const TextStyle(fontSize: 11, color: AppTheme.textMuted, fontFamily: 'monospace'),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (state.canViewCustomerPii && !customer.isPiiAnonymized)
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.only(left: 4),
+                                  constraints: const BoxConstraints(),
+                                  tooltip: revealPii ? 'Sembunyikan NIK/SIM' : 'Tampilkan NIK/SIM',
+                                  icon: Icon(
+                                    revealPii ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                                    size: 14,
+                                    color: AppTheme.primaryLight,
+                                  ),
+                                  onPressed: () => setDlgState(() => revealPii = !revealPii),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(6)),
@@ -933,7 +967,10 @@ class _RentalViewState extends State<RentalView> {
             child: const Text('Tutup'),
           ),
         ],
-      ),
+      );
+          },
+        );
+      },
     );
   }
 

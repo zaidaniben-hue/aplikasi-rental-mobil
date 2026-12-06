@@ -5,6 +5,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import '../models/models.dart';
+import '../services/privacy_security_service.dart';
 import '../theme/app_theme.dart';
 
 class ThermalReceiptDialog extends StatefulWidget {
@@ -160,11 +161,14 @@ class _ThermalReceiptDialogState extends State<ThermalReceiptDialog> {
               _pwRow('Metode Bayar', rental.paymentMethod),
               pw.Divider(thickness: 0.5, borderStyle: pw.BorderStyle.dashed),
 
-              // Customer Info
+              // Customer Info (Masked per UU PDP data minimization)
               pw.Text('INFORMASI PENYEWA:', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9)),
               _pwRow('Nama', customer?.fullName ?? 'Pelanggan'),
-              _pwRow('NIK / SIM', '${customer?.nik ?? '-'} / ${customer?.simNumber ?? '-'}'),
-              _pwRow('No. HP/WA', customer?.phoneNumber ?? '-'),
+              _pwRow(
+                'NIK / SIM',
+                '${customer != null ? PrivacySecurityService.maskNik(customer.nik) : '-'} / ${customer != null ? PrivacySecurityService.maskSim(customer.simNumber) : '-'}',
+              ),
+              _pwRow('No. HP/WA', customer != null ? PrivacySecurityService.maskPhone(customer.phoneNumber) : '-'),
               pw.Divider(thickness: 0.5, borderStyle: pw.BorderStyle.dashed),
 
               // Vehicle Info

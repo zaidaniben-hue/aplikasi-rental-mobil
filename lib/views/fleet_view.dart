@@ -1282,21 +1282,21 @@ class FleetView extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: const Color(0xFF1E3A8A).withValues(alpha: 0.15),
+              color: AppTheme.primary.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: const Color(0xFF3B82F6).withValues(alpha: 0.3)),
+              border: Border.all(color: AppTheme.primary.withValues(alpha: 0.35)),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.show_chart_rounded, size: 14, color: Color(0xFF60A5FA)),
+                    const Icon(Icons.show_chart_rounded, size: 14, color: AppTheme.primaryLight),
                     const SizedBox(width: 6),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: const [
-                        Text('Estimasi Servis Rutin (Linear Regression):', style: TextStyle(fontSize: 10, color: Color(0xFF93C5FD), fontWeight: FontWeight.w600)),
+                        Text('Estimasi Servis Rutin (Linear Regression):', style: TextStyle(fontSize: 10, color: AppTheme.primaryLight, fontWeight: FontWeight.w600)),
                         Text('Berdasarkan Odo & Usia Kendaraan', style: TextStyle(fontSize: 9, color: AppTheme.textMuted)),
                       ],
                     ),
@@ -1304,7 +1304,7 @@ class FleetView extends StatelessWidget {
                 ),
                 Text(
                   currency.format(predictedCost),
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF93C5FD)),
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppTheme.primaryLight),
                 ),
               ],
             ),

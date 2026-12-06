@@ -221,7 +221,7 @@ class _AiAnalyticsViewState extends State<AiAnalyticsView> with SingleTickerProv
               subtitle: 'Prediksi Biaya Servis',
               metricLabel: 'R² Score: ${(lin.r2Score * 100).toStringAsFixed(1)}%',
               status: 'Terlatih (OLS/GD)',
-              color: const Color(0xFF3B82F6),
+              color: AppTheme.primary,
               icon: Icons.show_chart_rounded,
             ),
             _metricMiniCard(
@@ -245,7 +245,7 @@ class _AiAnalyticsViewState extends State<AiAnalyticsView> with SingleTickerProv
               subtitle: 'Safety & Kelayakan Mobil',
               metricLabel: 'Akurasi: ${(svm.accuracy * 100).toStringAsFixed(1)}%',
               status: '${svm.supportVectorCount} Support Vectors',
-              color: const Color(0xFF8B5CF6),
+              color: AppTheme.accentPurple,
               icon: Icons.shield_outlined,
             ),
           ],
@@ -321,7 +321,7 @@ class _AiAnalyticsViewState extends State<AiAnalyticsView> with SingleTickerProv
         _infoCard(
           title: 'Konsep & Fungsi Linear Regression pada RentDesk',
           content: 'Model ini digunakan untuk memproyeksikan angka kontinu (kontinyu) seperti estimasi biaya perawatan/servis armada berdasarkan variabel kilometer tempuh dan umur unit kendaraan. Menggunakan metode Gradient Descent pada galat kuadrat terkecil (Ordinary Least Squares).',
-          color: const Color(0xFF3B82F6),
+          color: AppTheme.primary,
         ),
         const SizedBox(height: 16),
 
@@ -341,7 +341,7 @@ class _AiAnalyticsViewState extends State<AiAnalyticsView> with SingleTickerProv
               const SizedBox(height: 4),
               SelectableText(
                 lin.getFormulaString(),
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 13, color: Color(0xFF60A5FA), fontWeight: FontWeight.bold),
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 13, color: AppTheme.primaryLight, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
               Row(
@@ -429,7 +429,7 @@ class _AiAnalyticsViewState extends State<AiAnalyticsView> with SingleTickerProv
                 decoration: BoxDecoration(
                   color: AppTheme.surfaceCard,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFF3B82F6).withValues(alpha: 0.3)),
+                  border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -438,7 +438,7 @@ class _AiAnalyticsViewState extends State<AiAnalyticsView> with SingleTickerProv
                     const SizedBox(height: 8),
                     Text(
                       currency.format(predictedCost.clamp(100000.0, 50000000.0)),
-                      style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: Color(0xFF60A5FA)),
+                      style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: AppTheme.primaryLight),
                     ),
                     const SizedBox(height: 6),
                     Text(
@@ -849,7 +849,7 @@ class _AiAnalyticsViewState extends State<AiAnalyticsView> with SingleTickerProv
         _infoCard(
           title: 'Konsep & Fungsi SVM (Support Vector Machine) pada RentDesk',
           content: 'Model ini mencari garis pemisah optimal (Hyperplane w · x + b = 0) dengan margin selebar mungkin (2/||w||) menggunakan Hinge Loss. Berfungsi untuk menentukan kelayakan keselamatan mobil secara ketat: apakah armada PRIMA (aman disewa) atau KRITIS (wajib karantina / masuk bengkel segera).',
-          color: const Color(0xFF8B5CF6),
+          color: AppTheme.accentPurple,
         ),
         const SizedBox(height: 16),
 
@@ -870,7 +870,7 @@ class _AiAnalyticsViewState extends State<AiAnalyticsView> with SingleTickerProv
                   children: [
                     const Row(
                       children: [
-                        Icon(Icons.health_and_safety_rounded, size: 18, color: Color(0xFF8B5CF6)),
+                        Icon(Icons.health_and_safety_rounded, size: 18, color: AppTheme.accentPurple),
                         SizedBox(width: 8),
                         Text('Simulator Kondisi Armada Mobil', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppTheme.textPrimary)),
                       ],
@@ -882,7 +882,7 @@ class _AiAnalyticsViewState extends State<AiAnalyticsView> with SingleTickerProv
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text('KM Sejak Servis Terakhir:', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                        Text('${_simKmSinceService.toInt()} KM', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF8B5CF6))),
+                        Text('${_simKmSinceService.toInt()} KM', style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.accentPurple)),
                       ],
                     ),
                     Slider(
@@ -890,7 +890,7 @@ class _AiAnalyticsViewState extends State<AiAnalyticsView> with SingleTickerProv
                       min: 500,
                       max: 15000,
                       divisions: 29,
-                      activeColor: const Color(0xFF8B5CF6),
+                      activeColor: AppTheme.accentPurple,
                       onChanged: (v) => setState(() => _simKmSinceService = v),
                     ),
 
@@ -899,7 +899,7 @@ class _AiAnalyticsViewState extends State<AiAnalyticsView> with SingleTickerProv
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text('Jumlah Titik Cacat/Baret Bodi:', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                        Text('${_simDefectCount.toInt()} Titik', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF8B5CF6))),
+                        Text('${_simDefectCount.toInt()} Titik', style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.accentPurple)),
                       ],
                     ),
                     Slider(
@@ -907,7 +907,7 @@ class _AiAnalyticsViewState extends State<AiAnalyticsView> with SingleTickerProv
                       min: 0,
                       max: 10,
                       divisions: 10,
-                      activeColor: const Color(0xFF8B5CF6),
+                      activeColor: AppTheme.accentPurple,
                       onChanged: (v) => setState(() => _simDefectCount = v),
                     ),
 
@@ -916,7 +916,7 @@ class _AiAnalyticsViewState extends State<AiAnalyticsView> with SingleTickerProv
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text('Skor Keluhan Teknis Mekanik (1-10):', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                        Text('${_simComplaintScore.toInt()} / 10', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF8B5CF6))),
+                        Text('${_simComplaintScore.toInt()} / 10', style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.accentPurple)),
                       ],
                     ),
                     Slider(
@@ -924,7 +924,7 @@ class _AiAnalyticsViewState extends State<AiAnalyticsView> with SingleTickerProv
                       min: 1,
                       max: 10,
                       divisions: 9,
-                      activeColor: const Color(0xFF8B5CF6),
+                      activeColor: AppTheme.accentPurple,
                       onChanged: (v) => setState(() => _simComplaintScore = v),
                     ),
                   ],

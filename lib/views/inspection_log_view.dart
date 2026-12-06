@@ -145,18 +145,18 @@ class _InspectionLogViewState extends State<InspectionLogView> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
-                color: const Color(0xFF1E293B).withValues(alpha: 0.7),
+                color: AppTheme.surfaceElevated.withValues(alpha: 0.7),
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFF8B5CF6).withValues(alpha: 0.35)),
+                border: Border.all(color: AppTheme.primary.withValues(alpha: 0.35)),
               ),
               child: Row(
                 children: const [
-                  Icon(Icons.shield_outlined, size: 16, color: Color(0xFFA78BFA)),
+                  Icon(Icons.shield_outlined, size: 16, color: AppTheme.primaryLight),
                   SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       'AI Safety Hyperplane (Support Vector Machine): Mengklasifikasi kelaikan unit secara otomatis berdasarkan akumulasi titik cacat & kilometer.',
-                      style: TextStyle(fontSize: 11, color: Color(0xFFC4B5FD)),
+                      style: TextStyle(fontSize: 11, color: AppTheme.primaryLight),
                     ),
                   ),
                 ],

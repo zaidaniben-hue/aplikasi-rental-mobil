@@ -22,6 +22,37 @@ class _LoginViewState extends State<LoginView> {
   UserRole _selectedRole = UserRole.frontDesk;
   String? _errorMessage;
 
+  @override
+  void initState() {
+    super.initState();
+    _usernameController.addListener(_onUsernameChanged);
+  }
+
+  void _onUsernameChanged() {
+    final text = _usernameController.text.trim().toLowerCase();
+    if (text.contains('kasir')) {
+      if (_selectedRole != UserRole.frontDesk) {
+        setState(() => _selectedRole = UserRole.frontDesk);
+      }
+    } else if (text.contains('mekanik') || text.contains('bengkel')) {
+      if (_selectedRole != UserRole.mechanic) {
+        setState(() => _selectedRole = UserRole.mechanic);
+      }
+    } else if (text.contains('owner') || text.contains('manajer') || text.contains('admin')) {
+      if (_selectedRole != UserRole.manager) {
+        setState(() => _selectedRole = UserRole.manager);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _usernameController.removeListener(_onUsernameChanged);
+    _usernameController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
   void _handleLogin() async {
     setState(() {
       _errorMessage = null;
@@ -167,14 +198,14 @@ class _LoginViewState extends State<LoginView> {
                     height: 44,
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(
-                        colors: [Color(0xFF3B82F6), Color(0xFF6366F1)],
+                        colors: [AppTheme.primary, AppTheme.accentIndigo],
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
                       borderRadius: BorderRadius.circular(12),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFF3B82F6).withValues(alpha: 0.4),
+                          color: AppTheme.primary.withValues(alpha: 0.4),
                           blurRadius: 16,
                           offset: const Offset(0, 4),
                         ),
@@ -322,7 +353,7 @@ class _LoginViewState extends State<LoginView> {
           width: 38,
           height: 38,
           decoration: BoxDecoration(
-            gradient: const LinearGradient(colors: [Color(0xFF3B82F6), Color(0xFF6366F1)]),
+            gradient: const LinearGradient(colors: [AppTheme.primary, AppTheme.accentIndigo]),
             borderRadius: BorderRadius.circular(10),
           ),
           child: const Icon(Icons.directions_car_filled, color: Colors.white, size: 20),
@@ -552,17 +583,17 @@ class _LoginViewState extends State<LoginView> {
                   runSpacing: 6,
                   children: [
                     _demoChip(
-                      label: 'Kasir Front Desk',
+                      label: 'Kasir Front Desk (4 Tab)',
                       role: UserRole.frontDesk,
                       email: 'kasir@rentdesk.id',
                     ),
                     _demoChip(
-                      label: 'Koordinator Mekanik',
+                      label: 'Koordinator Mekanik (4 Tab)',
                       role: UserRole.mechanic,
                       email: 'mekanik@rentdesk.id',
                     ),
                     _demoChip(
-                      label: 'Manajer / Owner',
+                      label: 'Manajer / Owner (6 Tab)',
                       role: UserRole.manager,
                       email: 'owner@rentdesk.id',
                     ),
@@ -625,19 +656,27 @@ class _LoginViewState extends State<LoginView> {
     required UserRole role,
     required String email,
   }) {
+    final isSelected = _usernameController.text.trim().toLowerCase() == email.toLowerCase();
     return InkWell(
       onTap: () => _quickFillDemo(role, email),
       borderRadius: BorderRadius.circular(6),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          color: AppTheme.surfaceCard,
+          color: isSelected ? AppTheme.primary.withValues(alpha: 0.18) : AppTheme.surfaceCard,
           borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: AppTheme.border),
+          border: Border.all(
+            color: isSelected ? AppTheme.primary : AppTheme.border,
+            width: isSelected ? 1.5 : 1,
+          ),
         ),
         child: Text(
           label,
-          style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
+          style: TextStyle(
+            fontSize: 10,
+            color: isSelected ? AppTheme.textPrimary : AppTheme.textSecondary,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+          ),
         ),
       ),
     );

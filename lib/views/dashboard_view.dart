@@ -135,32 +135,35 @@ class _DashboardViewState extends State<DashboardView> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        state.currentRole == UserRole.mechanic
-                            ? 'Pusat Bengkel & Perawatan'
-                            : state.currentRole == UserRole.frontDesk
-                                ? 'Pusat Kasir & Front Desk'
-                                : 'Pusat Operasional Eksekutif',
-                        style: const TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.textPrimary,
-                          letterSpacing: -0.5,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          state.currentRole == UserRole.mechanic
+                              ? 'Pusat Bengkel & Perawatan'
+                              : state.currentRole == UserRole.frontDesk
+                                  ? 'Pusat Kasir & Front Desk'
+                                  : 'Pusat Operasional Eksekutif',
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.textPrimary,
+                            letterSpacing: -0.5,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        state.currentRole == UserRole.mechanic
-                            ? 'Monitoring kesehatan mesin, ambang batas odometer, dan antrean servis armada'
-                            : state.currentRole == UserRole.frontDesk
-                                ? 'Sirkulasi rental harian, serah terima, dan pengembalian unit pelanggan'
-                                : 'Ringkasan armada harian, sirkulasi sewa, dan pengawasan kondisi kendaraan',
-                        style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
-                      ),
-                    ],
+                        const SizedBox(height: 2),
+                        Text(
+                          state.currentRole == UserRole.mechanic
+                              ? 'Monitoring kesehatan mesin, ambang batas odometer, dan antrean servis armada'
+                              : state.currentRole == UserRole.frontDesk
+                                  ? 'Sirkulasi rental harian, serah terima, dan pengembalian unit pelanggan'
+                                  : 'Ringkasan armada harian, sirkulasi sewa, dan pengawasan kondisi kendaraan',
+                          style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
                   ),
                   Wrap(
                     spacing: 10,
@@ -168,8 +171,8 @@ class _DashboardViewState extends State<DashboardView> {
                       OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
                           backgroundColor: AppTheme.surfaceCard,
-                          foregroundColor: const Color(0xFF8B5CF6),
-                          side: const BorderSide(color: Color(0xFF8B5CF6)),
+                          foregroundColor: AppTheme.accentPurple,
+                          side: const BorderSide(color: AppTheme.accentPurple),
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                         ),
@@ -271,7 +274,7 @@ class _DashboardViewState extends State<DashboardView> {
                         padding: const EdgeInsets.symmetric(horizontal: 6),
                         foregroundColor: redAlerts.isNotEmpty ? const Color(0xFFFCA5A5) : const Color(0xFFFCD34D),
                       ),
-                      onPressed: () => state.setTabIndex(3),
+                      onPressed: () => state.navigateToTab(AppTabType.maintenance),
                       child: const Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -533,7 +536,7 @@ class _DashboardViewState extends State<DashboardView> {
                               ),
                               const SizedBox(width: 6),
                               TextButton(
-                                onPressed: () => state.setTabIndex(2), // jump to rentals
+                                onPressed: () => state.navigateToTab(AppTabType.rental), // jump to rentals
                                 style: TextButton.styleFrom(
                                   padding: const EdgeInsets.symmetric(horizontal: 6),
                                   visualDensity: VisualDensity.compact,
@@ -921,7 +924,7 @@ class _DashboardViewState extends State<DashboardView> {
                   state: state,
                   onVehicleSelected: (v) {
                     state.selectVehicle(v);
-                    state.setTabIndex(1);
+                    state.navigateToTab(AppTabType.fleet);
                   },
                 ),
               ),
@@ -1355,10 +1358,10 @@ class _DashboardViewState extends State<DashboardView> {
                   Container(
                     padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF6366F1).withValues(alpha: 0.15),
+                      color: AppTheme.primary.withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Icon(Icons.psychology_rounded, size: 16, color: Color(0xFF818CF8)),
+                    child: const Icon(Icons.psychology_rounded, size: 16, color: AppTheme.primaryLight),
                   ),
                   const SizedBox(width: 8),
                   const Text(
@@ -1402,12 +1405,11 @@ class _DashboardViewState extends State<DashboardView> {
                     subtitle: 'Estimasi Servis Armada',
                     value: currency.format(totalServiceBudget),
                     meta: 'Model Fit R²: ${(lin.r2Score * 100).toStringAsFixed(0)}%',
-                    color: const Color(0xFF3B82F6),
+                    color: AppTheme.primary,
                     icon: Icons.show_chart_rounded,
                     actionHint: 'Buka Jadwal Servis →',
                     onTap: () {
-                      final targetIndex = state.currentRole == UserRole.mechanic ? 0 : (state.currentRole == UserRole.frontDesk ? 3 : 3);
-                      state.setTabIndex(targetIndex);
+                      state.navigateToTab(AppTabType.maintenance);
                     },
                   ),
 
@@ -1421,8 +1423,7 @@ class _DashboardViewState extends State<DashboardView> {
                     icon: Icons.alt_route_rounded,
                     actionHint: 'Lihat Transaksi Sewa →',
                     onTap: () {
-                      final targetIndex = state.currentRole == UserRole.frontDesk ? 2 : 2;
-                      state.setTabIndex(targetIndex);
+                      state.navigateToTab(AppTabType.rental);
                     },
                   ),
 
@@ -1436,8 +1437,7 @@ class _DashboardViewState extends State<DashboardView> {
                     icon: Icons.hub_rounded,
                     actionHint: 'Cek Screening Kasir →',
                     onTap: () {
-                      final targetIndex = state.currentRole == UserRole.frontDesk ? 2 : 2;
-                      state.setTabIndex(targetIndex);
+                      state.navigateToTab(AppTabType.rental);
                     },
                   ),
 
@@ -1447,11 +1447,11 @@ class _DashboardViewState extends State<DashboardView> {
                     subtitle: 'Kelaikan Jalan Armada',
                     value: '$primaCount Prima • $kritisCount Kritis',
                     meta: '${svm.supportVectorCount} Titik Support Vectors',
-                    color: kritisCount > 0 ? AppTheme.warning : const Color(0xFF8B5CF6),
+                    color: kritisCount > 0 ? AppTheme.warning : AppTheme.accentPurple,
                     icon: Icons.shield_outlined,
                     actionHint: 'Buka Kondisi Armada →',
                     onTap: () {
-                      state.setTabIndex(1);
+                      state.navigateToTab(AppTabType.fleet);
                     },
                   ),
                 ],
@@ -1507,7 +1507,13 @@ class _DashboardViewState extends State<DashboardView> {
                   ),
                 ),
                 const SizedBox(width: 6),
-                Text(actionHint, style: const TextStyle(fontSize: 10, color: AppTheme.textMuted, fontWeight: FontWeight.w600)),
+                Flexible(
+                  child: Text(
+                    actionHint,
+                    style: const TextStyle(fontSize: 10, color: AppTheme.textMuted, fontWeight: FontWeight.w600),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
             ),
             Column(

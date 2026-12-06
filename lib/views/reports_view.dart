@@ -70,8 +70,8 @@ class ReportsView extends StatelessWidget {
                     children: [
                       OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF8B5CF6),
-                          side: const BorderSide(color: Color(0xFF8B5CF6)),
+                          foregroundColor: AppTheme.accentPurple,
+                          side: const BorderSide(color: AppTheme.accentPurple),
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                         ),
                         icon: const Icon(Icons.auto_awesome, size: 16),

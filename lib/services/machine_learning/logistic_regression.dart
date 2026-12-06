@@ -123,11 +123,6 @@ class LogisticRegressionModel {
     return sigmoid(z);
   }
 
-  /// Prediksi kelas (0 atau 1) dengan threshold (default 0.5)
-  int predictClass(List<double> features, {double threshold = 0.5}) {
-    return predictProbability(features) >= threshold ? 1 : 0;
-  }
-
   String getFormulaString() {
     if (!isTrained) return 'Model belum dilatih';
     return 'P(y=1) = 1 / (1 + e^-(z))\ndi mana z = w·x + b (${weights.length} bobot fitur)';
