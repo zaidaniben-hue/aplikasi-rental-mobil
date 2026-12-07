@@ -1,7 +1,12 @@
 import 'dart:convert';
+
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../models/models.dart';
+import 'local_crypto.dart';
+import 'local_key_store.dart';
 import 'privacy_security_service.dart';
 
 enum SyncOperationType {
@@ -33,6 +38,11 @@ class SyncOperation {
   final int retryCount;
   final String? lastError;
 
+  /// Set once the operation has failed [AppState.maxSyncRetries] times. Dead
+  /// letters stay visible in the queue but are no longer retried automatically,
+  /// so one poisoned operation cannot block every later one forever.
+  final bool isDeadLetter;
+
   const SyncOperation({
     required this.id,
     required this.type,
@@ -40,9 +50,10 @@ class SyncOperation {
     required this.createdAt,
     this.retryCount = 0,
     this.lastError,
+    this.isDeadLetter = false,
   });
 
-  SyncOperation copyWith({int? retryCount, String? lastError}) {
+  SyncOperation copyWith({int? retryCount, String? lastError, bool? isDeadLetter}) {
     return SyncOperation(
       id: id,
       type: type,
@@ -50,6 +61,7 @@ class SyncOperation {
       createdAt: createdAt,
       retryCount: retryCount ?? this.retryCount,
       lastError: lastError ?? this.lastError,
+      isDeadLetter: isDeadLetter ?? this.isDeadLetter,
     );
   }
 
@@ -60,6 +72,7 @@ class SyncOperation {
     'created_at': createdAt.toIso8601String(),
     'retry_count': retryCount,
     'last_error': lastError,
+    'is_dead_letter': isDeadLetter,
   };
 
   factory SyncOperation.fromJson(Map<String, dynamic> json) {
@@ -70,6 +83,7 @@ class SyncOperation {
       createdAt: DateTime.tryParse(json['created_at']?.toString() ?? '') ?? DateTime.now(),
       retryCount: (json['retry_count'] as num?)?.toInt() ?? 0,
       lastError: json['last_error']?.toString(),
+      isDeadLetter: json['is_dead_letter'] == true,
     );
   }
 }
@@ -95,10 +109,44 @@ class CachedAppSnapshot {
 }
 
 /// Offline-first local cache backed by SharedPreferences.
-/// Customer identity fields are encrypted via PrivacySecurityService before persistence.
+///
+/// The entire snapshot and pending-sync queue are AES-256-GCM encrypted at
+/// rest, with the account scope bound in as associated data. The encryption
+/// key lives in the platform keystore. On web the cache is memory-only so no
+/// customer PII is written to `localStorage`.
 class LocalCacheService {
-  static const String _snapshotKey = 'rentdesk_offline_snapshot_v1';
-  static const String _queueKey = 'rentdesk_pending_sync_queue_v1';
+  LocalCacheService({LocalKeyStore? keyStore, bool? enablePersistence})
+      : _keyStore = keyStore ?? SecureLocalKeyStore(),
+        _enablePersistence = enablePersistence ?? !kIsWeb;
+
+  static const String _snapshotKeyPrefix = 'rentdesk_offline_snapshot_v3_';
+  static const String _queueKeyPrefix = 'rentdesk_pending_sync_queue_v3_';
+  static const String _legacyV1SnapshotKey = 'rentdesk_offline_snapshot_v1';
+  static const String _legacyV1QueueKey = 'rentdesk_pending_sync_queue_v1';
+  static const String _legacySnapshotKeyPrefix = 'rentdesk_offline_snapshot_v2_';
+  static const String _legacyQueueKeyPrefix = 'rentdesk_pending_sync_queue_v2_';
+
+  final LocalKeyStore _keyStore;
+  final bool _enablePersistence;
+  Future<void>? _initFuture;
+
+  String _scopeHash(String accountKey) {
+    final normalized = accountKey.trim().toLowerCase();
+    if (normalized.isEmpty) return 'default';
+    return PrivacySecurityService.hashNik(normalized).substring(0, 16);
+  }
+
+  String _snapshotKey(String accountKey) => '$_snapshotKeyPrefix${_scopeHash(accountKey)}';
+  String _queueKey(String accountKey) => '$_queueKeyPrefix${_scopeHash(accountKey)}';
+
+  String _associatedData(String accountKey) =>
+      'rentdesk-local-cache:${_scopeHash(accountKey)}';
+
+  @visibleForTesting
+  String debugSnapshotStorageKey(String accountKey) => _snapshotKey(accountKey);
+
+  @visibleForTesting
+  String debugQueueStorageKey(String accountKey) => _queueKey(accountKey);
 
   Future<SharedPreferences?> _prefs() async {
     try {
@@ -109,7 +157,72 @@ class LocalCacheService {
     }
   }
 
+  Future<void> _ensureInitialized() async {
+    final existing = _initFuture;
+    if (existing != null) return existing;
+
+    final future = _removeLegacyCaches().then((ok) {
+      // A transient failure (e.g. SharedPreferences unavailable) must not
+      // permanently disable legacy cleanup for this instance.
+      if (!ok) _initFuture = null;
+    });
+    _initFuture = future;
+    return future;
+  }
+
+  /// Older caches (v1 sealed-PII with a hardcoded key, v2 hardcoded-key) must
+  /// not survive the upgrade. Delete every legacy blob so no weakly-protected
+  /// PII remains. Returns false when the store was unavailable.
+  Future<bool> _removeLegacyCaches() async {
+    final prefs = await _prefs();
+    if (prefs == null) return false;
+    final legacyKeys = prefs.getKeys().where(
+          (key) =>
+              key == _legacyV1SnapshotKey ||
+              key == _legacyV1QueueKey ||
+              key.startsWith(_legacySnapshotKeyPrefix) ||
+              key.startsWith(_legacyQueueKeyPrefix),
+        );
+    for (final key in legacyKeys.toList()) {
+      await prefs.remove(key);
+    }
+    return true;
+  }
+
+  Future<Uint8List?> _key() => _keyStore.getOrCreateKey();
+
+  Future<String?> _encryptForAccount(String plainText, String accountKey) async {
+    final key = await _key();
+    if (key == null) return null;
+    return LocalCrypto.encrypt(
+      plainText,
+      key: key,
+      associatedData: _associatedData(accountKey),
+    );
+  }
+
+  Future<String?> _decryptForAccount(String raw, String accountKey) async {
+    final key = await _key();
+    if (key == null) return null;
+    return LocalCrypto.decrypt(
+      raw,
+      key: key,
+      associatedData: _associatedData(accountKey),
+    );
+  }
+
+  List<Customer> _redactExpiredCustomers(Iterable<Customer> customers) {
+    final now = DateTime.now();
+    return customers.map((customer) {
+      if (PrivacySecurityService.isRetentionExpired(customer, now: now)) {
+        return PrivacySecurityService.anonymizeCustomer(customer);
+      }
+      return customer;
+    }).toList();
+  }
+
   Future<void> saveSnapshot({
+    String accountKey = 'default',
     required List<Vehicle> vehicles,
     required List<Customer> customers,
     required List<MaintenanceRule> maintenanceRules,
@@ -117,37 +230,53 @@ class LocalCacheService {
     required List<Inspection> inspections,
     DateTime? lastSyncedAt,
   }) async {
+    await _ensureInitialized();
+    if (!_enablePersistence) return;
+
     final prefs = await _prefs();
     if (prefs == null) return;
 
+    final safeCustomers = _redactExpiredCustomers(customers);
     final payload = {
       'cached_at': DateTime.now().toIso8601String(),
       if (lastSyncedAt != null) 'last_synced_at': lastSyncedAt.toIso8601String(),
       'vehicles': vehicles.map((v) => v.toJson()).toList(),
-      // Encrypt sensitive NIK/SIM/KTP fields before persisting locally
-      'customers': customers.map(PrivacySecurityService.sealCustomerJson).toList(),
+      'customers': safeCustomers.map((c) => c.toJson()).toList(),
       'maintenance_rules': maintenanceRules.map((r) => r.toJson()).toList(),
       'rentals': rentals.map((r) => r.toJson()).toList(),
       'inspections': inspections.map((i) => i.toJson()).toList(),
     };
 
-    await prefs.setString(_snapshotKey, jsonEncode(payload));
+    final encrypted = await _encryptForAccount(jsonEncode(payload), accountKey);
+    if (encrypted == null) return;
+    await prefs.setString(_snapshotKey(accountKey), encrypted);
   }
 
-  Future<CachedAppSnapshot?> loadSnapshot() async {
+  Future<CachedAppSnapshot?> loadSnapshot({String accountKey = 'default'}) async {
+    await _ensureInitialized();
+    if (!_enablePersistence) return null;
+
     final prefs = await _prefs();
     if (prefs == null) return null;
 
-    final raw = prefs.getString(_snapshotKey);
+    final storageKey = _snapshotKey(accountKey);
+    final raw = prefs.getString(storageKey);
     if (raw == null || raw.isEmpty) return null;
 
+    final decrypted = await _decryptForAccount(raw, accountKey);
+    if (decrypted == null) {
+      // Tampered, wrong key, or an old plaintext value: discard and re-sync.
+      await prefs.remove(storageKey);
+      return null;
+    }
+
     try {
-      final decoded = Map<String, dynamic>.from(jsonDecode(raw));
+      final decoded = Map<String, dynamic>.from(jsonDecode(decrypted));
       final vehicles = (decoded['vehicles'] as List? ?? [])
           .map((e) => Vehicle.fromJson(Map<String, dynamic>.from(e)))
           .toList();
       final customers = (decoded['customers'] as List? ?? [])
-          .map((e) => PrivacySecurityService.unsealCustomerJson(Map<String, dynamic>.from(e)))
+          .map((e) => Customer.fromJson(Map<String, dynamic>.from(e)))
           .toList();
       final rules = (decoded['maintenance_rules'] as List? ?? [])
           .map((e) => MaintenanceRule.fromJson(Map<String, dynamic>.from(e)))
@@ -166,7 +295,7 @@ class LocalCacheService {
 
       return CachedAppSnapshot(
         vehicles: vehicles,
-        customers: customers,
+        customers: _redactExpiredCustomers(customers),
         maintenanceRules: rules,
         rentals: rentals,
         inspections: inspections,
@@ -177,67 +306,72 @@ class LocalCacheService {
       );
     } catch (e) {
       debugPrint('LocalCacheService failed to parse snapshot: $e');
+      await prefs.remove(storageKey);
       return null;
     }
   }
 
-  Future<List<SyncOperation>> loadQueue() async {
+  Future<List<SyncOperation>> loadQueue({String accountKey = 'default'}) async {
+    await _ensureInitialized();
+    if (!_enablePersistence) return [];
+
     final prefs = await _prefs();
     if (prefs == null) return [];
 
-    final raw = prefs.getString(_queueKey);
+    final storageKey = _queueKey(accountKey);
+    final raw = prefs.getString(storageKey);
     if (raw == null || raw.isEmpty) return [];
 
+    final decrypted = await _decryptForAccount(raw, accountKey);
+    if (decrypted == null) {
+      await prefs.remove(storageKey);
+      return [];
+    }
+
     try {
-      final list = jsonDecode(raw) as List;
-      return list.map((e) {
-        final op = SyncOperation.fromJson(Map<String, dynamic>.from(e));
-        if (op.type == SyncOperationType.upsertCustomer && op.payload['customer'] is Map) {
-          final customerMap = Map<String, dynamic>.from(op.payload['customer']);
-          final unsealed = PrivacySecurityService.unsealCustomerJson(customerMap);
-          return SyncOperation(
-            id: op.id,
-            type: op.type,
-            payload: {'customer': unsealed.toJson()},
-            createdAt: op.createdAt,
-            retryCount: op.retryCount,
-            lastError: op.lastError,
-          );
-        }
-        return op;
-      }).toList();
+      final list = jsonDecode(decrypted) as List;
+      return list
+          .map((e) => SyncOperation.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
     } catch (e) {
       debugPrint('LocalCacheService failed to parse queue: $e');
+      await prefs.remove(storageKey);
       return [];
     }
   }
 
-  Future<void> saveQueue(List<SyncOperation> operations) async {
+  Future<void> saveQueue(List<SyncOperation> operations, {String accountKey = 'default'}) async {
+    await _ensureInitialized();
+    if (!_enablePersistence) return;
+
     final prefs = await _prefs();
     if (prefs == null) return;
 
-    final serialized = operations.map((op) {
-      if (op.type == SyncOperationType.upsertCustomer && op.payload['customer'] is Map) {
-        final customer = Customer.fromJson(Map<String, dynamic>.from(op.payload['customer']));
-        return SyncOperation(
-          id: op.id,
-          type: op.type,
-          payload: {'customer': PrivacySecurityService.sealCustomerJson(customer)},
-          createdAt: op.createdAt,
-          retryCount: op.retryCount,
-          lastError: op.lastError,
-        ).toJson();
-      }
-      return op.toJson();
-    }).toList();
-
-    await prefs.setString(_queueKey, jsonEncode(serialized));
+    final serialized = operations.map((op) => op.toJson()).toList();
+    final encrypted = await _encryptForAccount(jsonEncode(serialized), accountKey);
+    if (encrypted == null) return;
+    await prefs.setString(_queueKey(accountKey), encrypted);
   }
 
-  Future<void> clearAll() async {
+  /// Removes this account's cached snapshot and (unless [keepQueue] is true)
+  /// its pending sync queue.
+  ///
+  /// Logout keeps the queue: unsynced rentals are real work, and the queue is
+  /// stored encrypted under this account's scope, so it is unreadable to any
+  /// other account on the device.
+  Future<void> clearAll({String accountKey = 'default', bool keepQueue = false}) async {
+    await _ensureInitialized();
     final prefs = await _prefs();
     if (prefs == null) return;
-    await prefs.remove(_snapshotKey);
-    await prefs.remove(_queueKey);
+
+    await prefs.remove(_snapshotKey(accountKey));
+    if (!keepQueue) {
+      await prefs.remove(_queueKey(accountKey));
+    }
+    // Also clear any legacy leftovers for the same account.
+    await prefs.remove(_legacyV1SnapshotKey);
+    await prefs.remove(_legacyV1QueueKey);
+    await prefs.remove('$_legacySnapshotKeyPrefix${_scopeHash(accountKey)}');
+    await prefs.remove('$_legacyQueueKeyPrefix${_scopeHash(accountKey)}');
   }
 }

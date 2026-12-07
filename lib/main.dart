@@ -19,10 +19,14 @@ import 'widgets/sync_and_privacy_dialog.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Initialize Supabase backend automatically
+  // Initialize Supabase backend when build-time credentials are provided.
   try {
     await SupabaseService().initialize();
-    debugPrint('Supabase initialized successfully!');
+    if (SupabaseService().isConnected) {
+      debugPrint('Supabase initialized successfully!');
+    } else {
+      debugPrint('Supabase is not configured; running in offline/demo mode.');
+    }
   } catch (e) {
     debugPrint('Supabase initialization failed/skipped: $e');
   }
@@ -90,13 +94,16 @@ class MainShell extends StatelessWidget {
                     child: const Icon(Icons.directions_car_filled, color: Colors.white, size: 18),
                   ),
                   const SizedBox(width: 8),
-                  const Text(
-                    'RentDesk',
-                    style: TextStyle(
-                      color: AppTheme.textPrimary,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.5,
+                  const Flexible(
+                    child: Text(
+                      'RentDesk',
+                      style: TextStyle(
+                        color: AppTheme.textPrimary,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.5,
+                      ),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],
@@ -129,20 +136,20 @@ class MainShell extends StatelessWidget {
                       : 'Mode Offline (${state.pendingSyncCount} antrean lokal)',
                   onPressed: () => showSyncAndPrivacyDialog(context, state),
                 ),
-                PopupMenuButton<AppUser>(
-                  tooltip: 'Ganti Akun Pengguna (${state.currentUsername})',
+                PopupMenuButton<UserRole>(
+                  tooltip: 'Mode Tampilan (${state.currentRole.label})',
                   color: AppTheme.surfaceCard,
                   elevation: 6,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10),
                     side: const BorderSide(color: AppTheme.border),
                   ),
-                  onSelected: (user) => state.switchUser(user),
+                  onSelected: (role) => state.switchActiveRole(role),
                   itemBuilder: (ctx) => [
-                    const PopupMenuItem<AppUser>(
+                    const PopupMenuItem<UserRole>(
                       enabled: false,
                       child: Text(
-                        'PILIH AKUN PENGGUNA:',
+                        'MODE TAMPILAN (UI):',
                         style: TextStyle(
                           color: AppTheme.textMuted,
                           fontSize: 10,
@@ -150,47 +157,32 @@ class MainShell extends StatelessWidget {
                         ),
                       ),
                     ),
-                    ...state.users.map((u) {
-                      final isSel = state.currentUser?.id == u.id;
-                      return PopupMenuItem<AppUser>(
-                        value: u,
+                    ...UserRole.values.map((role) {
+                      final isSel = state.currentRole == role;
+                      return PopupMenuItem<UserRole>(
+                        value: role,
                         child: Row(
                           children: [
-                            CircleAvatar(
-                              radius: 11,
-                              backgroundColor: isSel ? AppTheme.primary : AppTheme.surfaceInput,
-                              child: Text(
-                                u.avatarInitials,
-                                style: TextStyle(
-                                  color: isSel ? Colors.white : AppTheme.textMuted,
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
+                            Icon(
+                              role == UserRole.mechanic
+                                  ? Icons.handyman_rounded
+                                  : (role == UserRole.frontDesk ? Icons.badge_outlined : Icons.shield_outlined),
+                              size: 15,
+                              color: isSel ? AppTheme.primaryLight : AppTheme.textMuted,
                             ),
                             const SizedBox(width: 8),
                             Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    u.fullName,
-                                    style: TextStyle(
-                                      color: isSel ? AppTheme.primary : AppTheme.textPrimary,
-                                      fontWeight: isSel ? FontWeight.bold : FontWeight.normal,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                  Text(
-                                    '${u.role.label} • ${u.tabs.length} tab',
-                                    style: const TextStyle(color: AppTheme.textMuted, fontSize: 10),
-                                  ),
-                                ],
+                              child: Text(
+                                role.label,
+                                style: TextStyle(
+                                  color: isSel ? AppTheme.primaryLight : AppTheme.textPrimary,
+                                  fontWeight: isSel ? FontWeight.bold : FontWeight.normal,
+                                  fontSize: 12,
+                                ),
                               ),
                             ),
                             if (isSel)
-                              const Icon(Icons.check, size: 14, color: AppTheme.primary),
+                              const Icon(Icons.check, size: 14, color: AppTheme.primaryLight),
                           ],
                         ),
                       );
@@ -216,9 +208,9 @@ class MainShell extends StatelessWidget {
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          state.currentUsername.length > 12
-                              ? '${state.currentUsername.substring(0, 10)}...'
-                              : state.currentUsername,
+                          state.currentRole == UserRole.mechanic
+                              ? 'Mekanik'
+                              : (state.currentRole == UserRole.frontDesk ? 'Kasir' : 'Manajer'),
                           style: const TextStyle(
                             color: AppTheme.textPrimary,
                             fontSize: 11,
@@ -493,52 +485,12 @@ class MainShell extends StatelessWidget {
               ),
             ),
             const Divider(height: 1),
-            // User Persona / Profile switcher in drawer
-            Container(
-              margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: AppTheme.surfaceCard,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AppTheme.border),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.account_circle_outlined, size: 16, color: AppTheme.primary),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<AppUser>(
-                        value: state.currentUser,
-                        isDense: true,
-                        isExpanded: true,
-                        dropdownColor: AppTheme.surfaceCard,
-                        style: const TextStyle(
-                          color: AppTheme.textPrimary,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        icon: const Icon(Icons.unfold_more, color: AppTheme.textMuted, size: 16),
-                        items: state.users.map((u) {
-                          return DropdownMenuItem(
-                            value: u,
-                            child: Text(
-                              '${u.fullName} (${u.tabs.length} tab)',
-                              style: const TextStyle(fontSize: 11),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          );
-                        }).toList(),
-                        onChanged: (val) {
-                          if (val != null) state.switchUser(val);
-                        },
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: _buildRoleSwitcher(state),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -744,52 +696,11 @@ class MainShell extends StatelessWidget {
             ),
           ),
 
-          // User Profile Switcher
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 16),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: AppTheme.surfaceCard,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppTheme.border),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.account_circle_outlined, size: 16, color: AppTheme.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<AppUser>(
-                      value: state.currentUser,
-                      isDense: true,
-                      isExpanded: true,
-                      dropdownColor: AppTheme.surfaceCard,
-                      style: const TextStyle(
-                        color: AppTheme.textPrimary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      icon: const Icon(Icons.unfold_more, color: AppTheme.textMuted, size: 16),
-                      items: state.users.map((u) {
-                        return DropdownMenuItem(
-                          value: u,
-                          child: Text(
-                            '${u.fullName} (${u.tabs.length} tab)',
-                            style: const TextStyle(fontSize: 11),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        );
-                      }).toList(),
-                      onChanged: (val) {
-                        if (val != null) state.switchUser(val);
-                      },
-                    ),
-                  ),
-                ),
-              ],
-            ),
+          // Active Role Switcher for Current Account (Kasir / Mekanik / Manajer)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+            child: _buildRoleSwitcher(state),
           ),
-          const SizedBox(height: 12),
 
           // Navigation Links
           Expanded(
@@ -1029,6 +940,82 @@ class MainShell extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildRoleSwitcher(AppState state) {
+    Widget roleChip(UserRole role, String label, IconData icon) {
+      final isSelected = state.currentRole == role;
+      return Expanded(
+        child: InkWell(
+          onTap: () => state.switchActiveRole(role),
+          borderRadius: BorderRadius.circular(8),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+            decoration: BoxDecoration(
+              color: isSelected ? AppTheme.primary : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 14,
+                  color: isSelected ? Colors.white : AppTheme.textMuted,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                    color: isSelected ? Colors.white : AppTheme.textMuted,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceCard,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(left: 4, bottom: 4),
+            child: Text(
+              'MODE TAMPILAN:',
+              style: TextStyle(
+                color: AppTheme.textMuted,
+                fontSize: 9,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 0.5,
+              ),
+            ),
+          ),
+          Row(
+            children: [
+              roleChip(UserRole.frontDesk, 'Kasir', Icons.badge_outlined),
+              const SizedBox(width: 4),
+              roleChip(UserRole.mechanic, 'Mekanik', Icons.handyman_rounded),
+              const SizedBox(width: 4),
+              roleChip(UserRole.manager, 'Manajer', Icons.shield_outlined),
+            ],
+          ),
+        ],
       ),
     );
   }

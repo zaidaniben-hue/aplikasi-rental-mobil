@@ -60,7 +60,7 @@ class _SyncAndPrivacyDialogState extends State<_SyncAndPrivacyDialog> {
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
                 ),
                 Text(
-                  'Cache Lokal Garasi • Enkripsi PII • RLS & Retensi UU PDP',
+                  'Cache Lokal Garasi • Enkripsi PII • Kontrol Akses & Retensi UU PDP',
                   style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
                 ),
               ],
@@ -226,6 +226,32 @@ class _SyncAndPrivacyDialogState extends State<_SyncAndPrivacyDialog> {
             ],
           ),
           const SizedBox(height: 8),
+          if (state.failedSyncCount > 0)
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppTheme.danger.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppTheme.danger.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.error_outline_rounded, size: 16, color: AppTheme.danger),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${state.failedSyncCount} item gagal permanen dan tidak dicoba ulang otomatis.',
+                      style: const TextStyle(fontSize: 11, color: AppTheme.textPrimary),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => state.clearFailedSyncOperations(),
+                    child: const Text('Hapus', style: TextStyle(fontSize: 11, color: AppTheme.danger)),
+                  ),
+                ],
+              ),
+            ),
           if (state.pendingSyncQueue.isEmpty)
             Container(
               width: double.infinity,
@@ -248,11 +274,18 @@ class _SyncAndPrivacyDialogState extends State<_SyncAndPrivacyDialog> {
                 decoration: BoxDecoration(
                   color: AppTheme.surfaceInput,
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppTheme.warning.withValues(alpha: 0.35)),
+                  border: Border.all(
+                    color: (op.isDeadLetter ? AppTheme.danger : AppTheme.warning)
+                        .withValues(alpha: 0.35),
+                  ),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.schedule_send_rounded, size: 16, color: AppTheme.warning),
+                    Icon(
+                      op.isDeadLetter ? Icons.error_outline_rounded : Icons.schedule_send_rounded,
+                      size: 16,
+                      color: op.isDeadLetter ? AppTheme.danger : AppTheme.warning,
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(
@@ -263,6 +296,16 @@ class _SyncAndPrivacyDialogState extends State<_SyncAndPrivacyDialog> {
                             'Antre: ${df.format(op.createdAt)}${op.retryCount > 0 ? ' • Percobaan: ${op.retryCount}' : ''}',
                             style: const TextStyle(fontSize: 10, color: AppTheme.textMuted),
                           ),
+                          if (op.lastError != null)
+                            Text(
+                              op.lastError!,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: op.isDeadLetter ? AppTheme.danger : AppTheme.textMuted,
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -300,11 +343,11 @@ class _SyncAndPrivacyDialogState extends State<_SyncAndPrivacyDialog> {
                 const SizedBox(height: 6),
                 _policyLine(
                   Icons.enhanced_encryption_rounded,
-                  'Enkripsi Penyimpanan: AES-256 (pgcrypto Supabase) & HMAC-SHA256 pada cache lokal.',
+                  'Enkripsi Penyimpanan: AES-256 (pgcrypto Supabase) & AES-256-GCM pada cache lokal.',
                 ),
                 _policyLine(
                   Icons.admin_panel_settings_outlined,
-                  'Hak Akses Peran (${state.currentRole.label}): ${canView ? "Diizinkan (Masked Default)" : "Diblokir oleh RLS & Masking"}',
+                  'Mode Tampilan (${state.currentRole.label}): ${canView ? "NIK/SIM ditampilkan tersamarkan secara default" : "NIK/SIM disamarkan di UI; akun ini tetap pemilik data"}',
                 ),
                 _policyLine(
                   Icons.auto_delete_outlined,

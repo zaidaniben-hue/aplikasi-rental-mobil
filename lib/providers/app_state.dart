@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 import '../models/models.dart';
 import '../services/connectivity_service.dart';
 import '../services/local_cache_service.dart';
 import '../services/mock_data.dart';
 import '../services/privacy_security_service.dart';
+import '../services/rental_pricing.dart';
 import '../services/supabase_service.dart';
 import '../services/machine_learning/ml_service.dart';
 
@@ -14,6 +16,7 @@ class AppState extends ChangeNotifier {
   final ConnectivityService _connectivity;
   final SupabaseService _supabase;
   final bool _enableAutoMonitor;
+  StreamSubscription<AuthState>? _authSubscription;
 
   AppState({
     LocalCacheService? localCacheService,
@@ -27,6 +30,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _authSubscription?.cancel();
     _connectivity.stopMonitoring();
     super.dispose();
   }
@@ -117,16 +121,129 @@ class AppState extends ChangeNotifier {
 
   // Authentication State
   bool _isAuthenticated = false;
+  bool _isGoogleAuthenticated = false;
+  bool _isApplyingAuthSession = false;
   String _currentUsername = 'Kasir Utama';
+  UserRole _pendingGoogleRole = UserRole.frontDesk;
 
   bool get isAuthenticated => _isAuthenticated;
+  bool get isGoogleAuthenticated => _isGoogleAuthenticated;
   String get currentUsername => _currentUser?.fullName ?? _currentUsername;
+  String get activeAccountKey {
+    final user = _currentUser;
+    if (!_isAuthenticated || user == null) return 'default';
+    return user.email.trim().isNotEmpty
+        ? user.email.trim().toLowerCase()
+        : user.id;
+  }
+
+  /// Primary login flow using Google OAuth via Supabase Auth.
+  Future<String?> loginWithGoogle({UserRole preferredRole = UserRole.frontDesk}) async {
+    _pendingGoogleRole = preferredRole;
+
+    if (_isOfflineModeForced || !_supabase.isConnected) {
+      return 'Koneksi internet & Supabase diperlukan untuk masuk via Google. Gunakan mode Offline/Demo jika berada di garasi minim sinyal.';
+    }
+
+    final online = await _connectivity.checkOnline();
+    _isOnline = online;
+    if (!online) {
+      notifyListeners();
+      return 'Perangkat sedang offline. Gunakan mode Offline/Demo untuk bekerja di area minim sinyal.';
+    }
+
+    try {
+      final started = await _supabase.signInWithGoogle();
+      if (!started) {
+        return 'Login Google dibatalkan atau gagal membuka halaman otorisasi.';
+      }
+
+      final session = _supabase.currentAuthSession;
+      if (session != null) {
+        await _applySupabaseSession(session, preferredRole: preferredRole);
+      }
+      return null;
+    } catch (e) {
+      debugPrint('Google OAuth login error: $e');
+      return 'Gagal masuk dengan Google: $e';
+    }
+  }
+
+  Future<void> _applySupabaseSession(
+    Session session, {
+    UserRole? preferredRole,
+  }) async {
+    if (_isApplyingAuthSession) return;
+    _isApplyingAuthSession = true;
+    try {
+      final user = session.user;
+      final requestedRole = preferredRole ?? _pendingGoogleRole;
+      final profile = await _supabase.fetchOrCreateCurrentProfile(
+        preferredRole: requestedRole,
+      );
+
+      // Step 2: the server profile is always the owner (MANAGER). The selected
+      // persona is a local UI view mode and does not grant server privileges.
+      final resolvedRole = requestedRole;
+      final meta = user.userMetadata ?? const <String, dynamic>{};
+      final fullName = (profile?['full_name'] ??
+              meta['full_name'] ??
+              meta['name'] ??
+              user.email?.split('@').first ??
+              'Petugas Google')
+          .toString();
+      final email = user.email ?? profile?['email']?.toString() ?? 'petugas@rentdesk.id';
+      final initials = fullName
+          .trim()
+          .split(RegExp(r'\s+'))
+          .where((s) => s.isNotEmpty)
+          .take(2)
+          .map((s) => s[0].toUpperCase())
+          .join();
+
+      final googleUser = AppUser(
+        id: user.id,
+        username: email.split('@').first.toLowerCase(),
+        email: email,
+        fullName: fullName,
+        password: '',
+        role: resolvedRole,
+        avatarInitials: initials.isEmpty ? 'G' : initials,
+        tabs: getDefaultTabsForRole(resolvedRole),
+      );
+
+      final existingIdx = _users.indexWhere((u) => u.id == googleUser.id || u.email.toLowerCase() == email.toLowerCase());
+      if (existingIdx != -1) {
+        _users[existingIdx] = googleUser;
+      } else {
+        _users.insert(0, googleUser);
+      }
+
+      _currentUser = googleUser;
+      _currentRole = resolvedRole;
+      _currentUsername = fullName;
+      _isGoogleAuthenticated = true;
+      _isAuthenticated = true;
+      _currentTabIndex = 0;
+
+      // Google accounts start completely empty (no mock SeedData) and load
+      // only their own cached / Supabase-persisted records.
+      _clearWorkspaceData();
+      await _loadAccountWorkspace(accountKey: activeAccountKey);
+      notifyListeners();
+
+      await syncWithSupabase();
+    } finally {
+      _isApplyingAuthSession = false;
+    }
+  }
 
   bool login({
     required String usernameOrEmail,
     required String password,
     required UserRole role,
   }) {
+    _isGoogleAuthenticated = false;
     final query = usernameOrEmail.trim().toLowerCase();
     if (query.isEmpty || password.trim().isEmpty) {
       return false;
@@ -138,7 +255,17 @@ class AppState extends ChangeNotifier {
     );
 
     if (matchIndex != -1) {
-      _currentUser = _users[matchIndex];
+      final matched = _users[matchIndex];
+      _currentUser = AppUser(
+        id: matched.id,
+        username: matched.username,
+        email: matched.email,
+        fullName: matched.fullName,
+        password: matched.password,
+        role: matched.role,
+        avatarInitials: matched.avatarInitials,
+        tabs: matched.tabs,
+      );
       _currentRole = _currentUser!.role;
       _currentUsername = _currentUser!.fullName;
     } else {
@@ -151,7 +278,7 @@ class AppState extends ChangeNotifier {
           : '${usernameOrEmail.toLowerCase().replaceAll(' ', '')}@rentdesk.id';
 
       final newUser = AppUser(
-        id: const Uuid().v4(),
+        id: SeedData.scopedId(email.toLowerCase(), 'user-profile'),
         username: name.toLowerCase(),
         email: email,
         fullName: name,
@@ -167,19 +294,59 @@ class AppState extends ChangeNotifier {
 
     _isAuthenticated = true;
     _currentTabIndex = 0;
+
+    // Reset & load isolated local database for this account
+    _seedAccountBaseline(accountScope: activeAccountKey);
+    unawaited(_loadAccountWorkspace(accountKey: activeAccountKey));
     notifyListeners();
     return true;
   }
 
   void logout() {
+    // Capture the scope before the session is reset so this account's
+    // encrypted cache and pending queue are wiped immediately.
+    final previousAccountKey = activeAccountKey;
+
+    if (_isGoogleAuthenticated) {
+      unawaited(_supabase.signOut());
+    }
+    _isGoogleAuthenticated = false;
     _isAuthenticated = false;
+    _currentUser = null;
     _currentTabIndex = 0;
+    _pendingSyncQueue.clear();
+    _lastSyncTime = null;
+    _isLoadedFromCache = false;
+    // Keep the encrypted pending queue: unsynced work is restored on the next
+    // login for this account and flushed then.
+    unawaited(_localCache.clearAll(accountKey: previousAccountKey, keepQueue: true));
+    _seedAccountBaseline(accountScope: 'default');
     notifyListeners();
   }
 
-  // Active User Role
+  // Active UI persona. Every account owns its workspace, so switching persona
+  // only changes visible tabs/labels. It never writes to the server.
   UserRole _currentRole = UserRole.frontDesk;
   UserRole get currentRole => _currentUser?.role ?? _currentRole;
+
+  Future<void> switchActiveRole(UserRole role) async {
+    _currentRole = role;
+    if (_currentUser != null) {
+      final current = _currentUser!;
+      _currentUser = AppUser(
+        id: current.id,
+        username: current.username,
+        email: current.email,
+        fullName: current.fullName,
+        password: current.password,
+        role: role,
+        avatarInitials: current.avatarInitials,
+        tabs: getDefaultTabsForRole(role),
+      );
+    }
+    _currentTabIndex = 0;
+    notifyListeners();
+  }
 
   void switchUser(AppUser user) {
     _currentUser = user;
@@ -232,6 +399,10 @@ class AppState extends ChangeNotifier {
   final List<SyncOperation> _pendingSyncQueue = [];
   List<SyncOperation> get pendingSyncQueue => List.unmodifiable(_pendingSyncQueue);
   int get pendingSyncCount => _pendingSyncQueue.length;
+  int get failedSyncCount => _pendingSyncQueue.where((op) => op.isDeadLetter).length;
+
+  /// How many times an operation may fail before it becomes a dead letter.
+  static const int maxSyncRetries = 5;
 
   DateTime? _lastSyncTime;
   DateTime? get lastSyncTime => _lastSyncTime;
@@ -436,19 +607,29 @@ class AppState extends ChangeNotifier {
     }).toList();
   }
 
-  // Initialize Data (Offline-First: Immediate baseline -> Local Cache -> Auto-Sync)
-  Future<void> loadInitialData() async {
-    // 1. Instant local baseline render so UI never blocks
-    _vehicles = SeedData.getVehicles();
-    _customers = SeedData.getCustomers();
-    _maintenanceRules = SeedData.getMaintenanceRules();
-    _rentals = SeedData.getRentals(_vehicles, _customers);
+  void _clearWorkspaceData() {
+    _vehicles = [];
+    _customers = [];
+    _maintenanceRules = [];
+    _rentals = [];
+    _inspections.clear();
+    _selectedVehicle = null;
+    evaluateAllMaintenance();
+    reTrainMlModels();
+  }
+
+  void _seedAccountBaseline({required String accountScope}) {
+    _vehicles = SeedData.getVehicles(accountScope: accountScope);
+    _customers = SeedData.getCustomers(accountScope: accountScope);
+    _maintenanceRules = SeedData.getMaintenanceRules(accountScope: accountScope);
+    _rentals = SeedData.getRentals(_vehicles, _customers, accountScope: accountScope);
+    _inspections.clear();
 
     if (_rentals.isNotEmpty) {
       final activeRental = _rentals.first;
       _inspections.add(
         Inspection(
-          id: 'e0000000-0000-4000-a000-000000000001',
+          id: SeedData.scopedId(accountScope, 'e0000000-0000-4000-a000-000000000001'),
           rentalId: activeRental.id,
           vehicleId: activeRental.vehicleId,
           type: 'CHECK_OUT',
@@ -477,40 +658,89 @@ class AppState extends ChangeNotifier {
 
     evaluateAllMaintenance();
     reTrainMlModels();
+  }
+
+  Future<void> _loadAccountWorkspace({required String accountKey}) async {
+    _isLoadedFromCache = false;
+    _lastSyncTime = null;
+    _lastCachedAt = null;
+    await _restoreFromLocalCache(accountKey: accountKey);
+  }
+
+  // Initialize Data (Offline-First: Immediate baseline -> Local Cache -> Auto-Sync)
+  Future<void> loadInitialData() async {
+    // 1. Instant local baseline render so UI never blocks
+    _seedAccountBaseline(accountScope: activeAccountKey);
     notifyListeners();
 
     // 2. Restore persisted offline-first snapshot & pending sync queue if present
-    await _restoreFromLocalCache();
+    await _restoreFromLocalCache(accountKey: activeAccountKey);
 
-    // 3. Start connectivity monitor for automatic sync when returning online
+    // 3. Listen to Supabase Google OAuth state changes & restore existing session
+    if (_supabase.isConnected) {
+      _authSubscription?.cancel();
+      _authSubscription = _supabase.authStateChanges?.listen((authState) {
+        if ((authState.event == AuthChangeEvent.signedIn ||
+                authState.event == AuthChangeEvent.initialSession) &&
+            authState.session != null &&
+            !_isAuthenticated) {
+          unawaited(_applySupabaseSession(authState.session!));
+        } else if (authState.event == AuthChangeEvent.signedOut && _isGoogleAuthenticated) {
+          _isGoogleAuthenticated = false;
+          _isAuthenticated = false;
+          notifyListeners();
+        }
+      });
+
+      final existingSession = _supabase.currentAuthSession;
+      if (existingSession != null && !_isAuthenticated) {
+        await _applySupabaseSession(existingSession);
+      }
+    }
+
+    // 4. Start connectivity monitor for automatic sync when returning online
     if (_enableAutoMonitor) {
       _connectivity.startMonitoring(
         onStatusChanged: (online) {
           _isOnline = online;
           notifyListeners();
-          if (online && !_isOfflineModeForced) {
+          if (online && !_isOfflineModeForced && _isAuthenticated) {
             syncWithSupabase();
           }
         },
       );
     }
 
-    // 4. Probe connectivity & sync with Supabase in background
-    await checkConnectivityAndSync();
+    // 5. Probe connectivity & sync with Supabase if already authenticated
+    if (_isAuthenticated) {
+      await checkConnectivityAndSync();
+    } else {
+      _isOnline = await _connectivity.checkOnline();
+      notifyListeners();
+    }
   }
 
-  Future<void> _restoreFromLocalCache() async {
-    final snapshot = await _localCache.loadSnapshot();
-    final queue = await _localCache.loadQueue();
+  Future<void> _restoreFromLocalCache({String? accountKey}) async {
+    final targetKey = accountKey ?? activeAccountKey;
+    final snapshot = await _localCache.loadSnapshot(accountKey: targetKey);
+    final queue = await _localCache.loadQueue(accountKey: targetKey);
 
     _pendingSyncQueue
       ..clear()
       ..addAll(queue);
 
-    if (snapshot != null && snapshot.vehicles.isNotEmpty) {
+    if (snapshot != null &&
+        (snapshot.vehicles.isNotEmpty ||
+            snapshot.customers.isNotEmpty ||
+            snapshot.rentals.isNotEmpty ||
+            _isGoogleAuthenticated)) {
       _vehicles = snapshot.vehicles;
-      if (snapshot.customers.isNotEmpty) _customers = snapshot.customers;
-      if (snapshot.maintenanceRules.isNotEmpty) _maintenanceRules = snapshot.maintenanceRules;
+      if (snapshot.customers.isNotEmpty || _isGoogleAuthenticated) {
+        _customers = snapshot.customers;
+      }
+      if (snapshot.maintenanceRules.isNotEmpty || _isGoogleAuthenticated) {
+        _maintenanceRules = snapshot.maintenanceRules;
+      }
       _rentals = snapshot.rentals;
       _inspections
         ..clear()
@@ -519,22 +749,25 @@ class AppState extends ChangeNotifier {
       _lastSyncTime = snapshot.lastSyncedAt;
       _isLoadedFromCache = true;
 
-      _selectedVehicle = _vehicles.firstWhere(
-        (v) => v.id == _selectedVehicle?.id,
-        orElse: () => _vehicles.first,
-      );
+      _selectedVehicle = _vehicles.isEmpty
+          ? null
+          : _vehicles.firstWhere(
+              (v) => v.id == _selectedVehicle?.id,
+              orElse: () => _vehicles.first,
+            );
 
       evaluateAllMaintenance();
       reTrainMlModels();
       notifyListeners();
     } else {
-      await _persistSnapshotToCache();
+      await _persistSnapshotToCache(accountKey: targetKey);
     }
   }
 
-  Future<void> _persistSnapshotToCache() async {
+  Future<void> _persistSnapshotToCache({String? accountKey}) async {
     _lastCachedAt = DateTime.now();
     await _localCache.saveSnapshot(
+      accountKey: accountKey ?? activeAccountKey,
       vehicles: _vehicles,
       customers: _customers,
       maintenanceRules: _maintenanceRules,
@@ -547,7 +780,7 @@ class AppState extends ChangeNotifier {
   Future<void> _enqueueAndAttemptSync(SyncOperation operation) async {
     _pendingSyncQueue.add(operation);
     await _persistSnapshotToCache();
-    await _localCache.saveQueue(_pendingSyncQueue);
+    await _localCache.saveQueue(_pendingSyncQueue, accountKey: activeAccountKey);
     notifyListeners();
 
     if (isOnline && _supabase.isConnected) {
@@ -578,14 +811,25 @@ class AppState extends ChangeNotifier {
         continue;
       }
 
+      // Already gave up on this one; never retry it automatically.
+      if (op.isDeadLetter) {
+        remaining.add(op);
+        continue;
+      }
+
       final ok = await _executeSyncOperation(op);
       if (ok) {
         flushed++;
       } else {
+        final retries = op.retryCount + 1;
+        final isDead = retries >= maxSyncRetries;
         remaining.add(
           op.copyWith(
-            retryCount: op.retryCount + 1,
-            lastError: 'Koneksi tidak stabil saat mengirim ${op.type.label}',
+            retryCount: retries,
+            lastError: isDead
+                ? 'Gagal ${op.type.label} setelah $retries percobaan: ${op.type.label} tidak dapat disinkronkan.'
+                : 'Koneksi tidak stabil saat mengirim ${op.type.label}',
+            isDeadLetter: isDead,
           ),
         );
         stopOnFailure = true;
@@ -595,7 +839,7 @@ class AppState extends ChangeNotifier {
     _pendingSyncQueue
       ..clear()
       ..addAll(remaining);
-    await _localCache.saveQueue(_pendingSyncQueue);
+    await _localCache.saveQueue(_pendingSyncQueue, accountKey: activeAccountKey);
     if (flushed > 0 && _pendingSyncQueue.isEmpty) {
       _lastSyncTime = DateTime.now();
       await _persistSnapshotToCache();
@@ -604,80 +848,235 @@ class AppState extends ChangeNotifier {
     return flushed;
   }
 
+  /// Drops operations that exhausted their retries so the user can clear a
+  /// stuck queue after inspecting the errors in the sync dialog.
+  Future<void> clearFailedSyncOperations() async {
+    if (failedSyncCount == 0) return;
+    _pendingSyncQueue.removeWhere((op) => op.isDeadLetter);
+    await _localCache.saveQueue(_pendingSyncQueue, accountKey: activeAccountKey);
+    notifyListeners();
+  }
+
   Future<bool> _executeSyncOperation(SyncOperation op) async {
-    switch (op.type) {
-      case SyncOperationType.createBooking:
-        final rental = Rental.fromJson(Map<String, dynamic>.from(op.payload['rental']));
-        final okRental = await _supabase.insertRental(rental);
-        if (!okRental) return false;
-        final vehicleStatusCode = op.payload['vehicle_status']?.toString();
-        if (vehicleStatusCode != null) {
-          final status = VehicleStatus.fromString(vehicleStatusCode);
-          return _supabase.updateVehicleStatus(rental.vehicleId, status);
-        }
-        return true;
+    try {
+      switch (op.type) {
+        case SyncOperationType.createBooking:
+          return await _executeCreateBooking(op.payload);
 
-      case SyncOperationType.checkOut:
-        final inspection = Inspection.fromJson(Map<String, dynamic>.from(op.payload['inspection']));
-        final rental = Rental.fromJson(Map<String, dynamic>.from(op.payload['rental']));
-        final odo = (op.payload['odometer'] as num?)?.toInt();
-        final okInsp = await _supabase.insertInspection(inspection);
-        if (!okInsp) return false;
-        final okRental = await _supabase.updateRental(rental);
-        if (!okRental) return false;
-        return _supabase.updateVehicleStatus(rental.vehicleId, VehicleStatus.disewa, odometer: odo);
+        case SyncOperationType.checkOut:
+          return await _executeCheckOut(op.payload);
 
-      case SyncOperationType.checkIn:
-        final inspection = Inspection.fromJson(Map<String, dynamic>.from(op.payload['inspection']));
-        final rental = Rental.fromJson(Map<String, dynamic>.from(op.payload['rental']));
-        final status = VehicleStatus.fromString(op.payload['vehicle_status']?.toString() ?? 'TERSEDIA');
-        final odo = (op.payload['odometer'] as num?)?.toInt();
-        final okInsp = await _supabase.insertInspection(inspection);
-        if (!okInsp) return false;
-        final okRental = await _supabase.updateRental(rental);
-        if (!okRental) return false;
-        return _supabase.updateVehicleStatus(rental.vehicleId, status, odometer: odo);
+        case SyncOperationType.checkIn:
+          return await _executeCheckIn(op.payload);
 
-      case SyncOperationType.completeMaintenance:
-        final vehicleId = op.payload['vehicle_id'].toString();
-        final serviceType = op.payload['service_type'].toString();
-        final odometer = (op.payload['odometer'] as num).toInt();
-        final workshopName = op.payload['workshop_name'].toString();
-        final cost = (op.payload['cost'] as num).toDouble();
-        final ruleId = op.payload['rule_id']?.toString();
-        final logId = op.payload['log_id'].toString();
-        final completedDate = DateTime.tryParse(op.payload['completed_date']?.toString() ?? '') ?? DateTime.now();
+        case SyncOperationType.completeMaintenance:
+          final vehicleId = op.payload['vehicle_id'].toString();
+          final serviceType = op.payload['service_type'].toString();
+          final odometer = (op.payload['odometer'] as num).toInt();
+          final workshopName = op.payload['workshop_name'].toString();
+          final cost = (op.payload['cost'] as num).toDouble();
+          final ruleId = op.payload['rule_id']?.toString();
+          final logId = op.payload['log_id'].toString();
+          final completedDate = DateTime.tryParse(op.payload['completed_date']?.toString() ?? '') ?? DateTime.now();
 
-        final okVehicle = await _supabase.updateVehicleStatus(vehicleId, VehicleStatus.tersedia, odometer: odometer);
-        if (!okVehicle) return false;
-        await _supabase.updateMaintenanceRule(
-          vehicleId: vehicleId,
-          serviceType: serviceType,
-          lastServiceKm: odometer,
-          lastServiceDate: completedDate,
-        );
-        return _supabase.logMaintenance(
-          id: logId,
-          vehicleId: vehicleId,
-          ruleId: ruleId,
-          serviceType: serviceType,
-          workshopName: workshopName,
-          odometerAtService: odometer,
-          totalCost: cost,
-        );
+          final okVehicle = await _supabase.updateVehicleStatus(vehicleId, VehicleStatus.tersedia, odometer: odometer);
+          if (!okVehicle) return false;
+          await _supabase.updateMaintenanceRule(
+            vehicleId: vehicleId,
+            serviceType: serviceType,
+            lastServiceKm: odometer,
+            lastServiceDate: completedDate,
+          );
+          return await _supabase.logMaintenance(
+            id: logId,
+            vehicleId: vehicleId,
+            ruleId: ruleId,
+            serviceType: serviceType,
+            workshopName: workshopName,
+            odometerAtService: odometer,
+            totalCost: cost,
+          );
 
-      case SyncOperationType.upsertVehicle:
-        final vehicle = Vehicle.fromJson(Map<String, dynamic>.from(op.payload['vehicle']));
-        return _supabase.upsertVehicle(vehicle);
+        case SyncOperationType.upsertVehicle:
+          final vehicle = Vehicle.fromJson(Map<String, dynamic>.from(op.payload['vehicle']));
+          return await _supabase.upsertVehicle(vehicle);
 
-      case SyncOperationType.upsertCustomer:
-        final customer = Customer.fromJson(Map<String, dynamic>.from(op.payload['customer']));
-        return _supabase.upsertCustomer(customer);
+        case SyncOperationType.upsertCustomer:
+          final customer = Customer.fromJson(Map<String, dynamic>.from(op.payload['customer']));
+          return await _supabase.upsertCustomer(customer);
 
-      case SyncOperationType.anonymizeCustomerPii:
-        final customerId = op.payload['customer_id'].toString();
-        return _supabase.anonymizeCustomerPii(customerId);
+        case SyncOperationType.anonymizeCustomerPii:
+          final customerId = op.payload['customer_id'].toString();
+          return await _supabase.anonymizeCustomerPii(customerId);
+      }
+    } catch (e) {
+      debugPrint('Sync operation ${op.type.code} failed: $e');
+      return false;
     }
+  }
+
+  Future<bool> _executeCreateBooking(Map<String, dynamic> payload) async {
+    // Step 2 queue payload (server-authoritative RPC).
+    if (payload.containsKey('rental_id') || payload.containsKey('client_request_id')) {
+      final result = await _supabase.createBookingRpc(
+        customerId: payload['customer_id'].toString(),
+        vehicleId: payload['vehicle_id'].toString(),
+        startTime: DateTime.parse(payload['start_time'].toString()),
+        plannedEndTime: DateTime.parse(payload['planned_end_time'].toString()),
+        downPayment: (payload['down_payment'] as num?)?.toDouble() ?? 0,
+        depositAmount: (payload['deposit_amount'] as num?)?.toDouble() ?? 0,
+        notes: payload['notes']?.toString(),
+        clientRequestId: payload['client_request_id']?.toString(),
+        rentalId: payload['rental_id']?.toString(),
+      );
+      _reconcileServerResult(result);
+      return true;
+    }
+
+    // Backward compatibility: a pre-Step-2 queue entry stored the full rental.
+    final rental = Rental.fromJson(Map<String, dynamic>.from(payload['rental']));
+    final result = await _supabase.createBookingRpc(
+      customerId: rental.customerId,
+      vehicleId: rental.vehicleId,
+      startTime: rental.startTime,
+      plannedEndTime: rental.plannedEndTime,
+      downPayment: rental.downPayment,
+      depositAmount: rental.depositAmount,
+      notes: rental.notes,
+      clientRequestId: rental.id,
+      rentalId: rental.id,
+    );
+    _reconcileServerResult(result);
+    return true;
+  }
+
+  Future<bool> _executeCheckOut(Map<String, dynamic> payload) async {
+    final inspection = payload['inspection'] != null
+        ? Inspection.fromJson(Map<String, dynamic>.from(payload['inspection']))
+        : null;
+    final rental = payload['rental'] != null
+        ? Rental.fromJson(Map<String, dynamic>.from(payload['rental']))
+        : null;
+
+    final rentalId = payload['rental_id']?.toString() ?? rental?.id;
+    final odometerStart = (payload['odometer_start'] as num?)?.toInt() ??
+        (payload['odometer'] as num?)?.toInt() ??
+        inspection?.odometer;
+    final fuelLevel = (payload['fuel_level'] as num?)?.toInt() ?? inspection?.fuelLevel;
+
+    if (rentalId == null || odometerStart == null || fuelLevel == null) {
+      return false;
+    }
+
+    final defects = _defectsFromPayload(payload, fallback: inspection?.bodyDefects);
+
+    final result = await _supabase.checkoutRentalRpc(
+      rentalId: rentalId,
+      odometerStart: odometerStart,
+      fuelLevel: fuelLevel,
+      defects: defects,
+      notes: payload['notes']?.toString() ?? inspection?.notes,
+      depositReceived: (payload['deposit_received'] as num?)?.toDouble(),
+    );
+    _reconcileServerResult(result);
+    return true;
+  }
+
+  Future<bool> _executeCheckIn(Map<String, dynamic> payload) async {
+    final inspection = payload['inspection'] != null
+        ? Inspection.fromJson(Map<String, dynamic>.from(payload['inspection']))
+        : null;
+    final rental = payload['rental'] != null
+        ? Rental.fromJson(Map<String, dynamic>.from(payload['rental']))
+        : null;
+
+    final rentalId = payload['rental_id']?.toString() ?? rental?.id;
+    final odometerEnd = (payload['odometer_end'] as num?)?.toInt() ??
+        (payload['odometer'] as num?)?.toInt() ??
+        inspection?.odometer;
+    final fuelLevelEnd = (payload['fuel_level_end'] as num?)?.toInt() ?? inspection?.fuelLevel;
+
+    if (rentalId == null || odometerEnd == null || fuelLevelEnd == null) {
+      return false;
+    }
+
+    final actualEndTime = DateTime.tryParse(payload['actual_end_time']?.toString() ?? '') ??
+        inspection?.createdAt ??
+        DateTime.now();
+    final defects = _defectsFromPayload(payload, fallback: inspection?.bodyDefects);
+    final damageFee = (payload['damage_fee'] as num?)?.toDouble() ?? rental?.damageFee ?? 0;
+    final fuelCostPerBar =
+        (payload['fuel_cost_per_bar'] as num?)?.toDouble() ?? RentalPricing.defaultFuelCostPerBar;
+    final needsMaintenance = payload['vehicle_needs_maintenance'] as bool? ??
+        payload['vehicle_status']?.toString() == 'PERAWATAN';
+
+    final result = await _supabase.checkinRentalRpc(
+      rentalId: rentalId,
+      odometerEnd: odometerEnd,
+      fuelLevelEnd: fuelLevelEnd,
+      actualEndTime: actualEndTime,
+      defects: defects,
+      damageFee: damageFee,
+      fuelCostPerBar: fuelCostPerBar,
+      notes: payload['notes']?.toString() ?? inspection?.notes,
+      vehicleNeedsMaintenance: needsMaintenance,
+    );
+    _reconcileServerResult(result);
+    return true;
+  }
+
+  /// Applies the server-authoritative rental/inspection values returned by the
+  /// RPCs onto the optimistic local snapshot. Until this runs, local rows are
+  /// estimates; afterwards they match PostgreSQL exactly.
+  void _reconcileServerResult(Map<String, dynamic> result) {
+    final rentalJson = result['rental'];
+    if (rentalJson is Map) {
+      try {
+        final serverRental =
+            Rental.fromJson(Map<String, dynamic>.from(rentalJson));
+        final index = _rentals.indexWhere((r) => r.id == serverRental.id);
+        if (index >= 0) {
+          serverRental.vehicle = _vehicles
+                  .where((v) => v.id == serverRental.vehicleId)
+                  .firstOrNull ??
+              _rentals[index].vehicle;
+          serverRental.customer = _customers
+                  .where((c) => c.id == serverRental.customerId)
+                  .firstOrNull ??
+              _rentals[index].customer;
+          _rentals[index] = serverRental;
+        }
+      } catch (e) {
+        debugPrint('Reconcile rental failed: $e');
+      }
+    }
+
+    final inspectionJson = result['inspection'];
+    if (inspectionJson is Map) {
+      try {
+        final serverInspection =
+            Inspection.fromJson(Map<String, dynamic>.from(inspectionJson));
+        _inspections.removeWhere((i) =>
+            i.rentalId == serverInspection.rentalId &&
+            i.type == serverInspection.type);
+        _inspections.add(serverInspection);
+      } catch (e) {
+        debugPrint('Reconcile inspection failed: $e');
+      }
+    }
+  }
+
+  List<BodyDefectPoint> _defectsFromPayload(
+    Map<String, dynamic> payload, {
+    List<BodyDefectPoint>? fallback,
+  }) {
+    final raw = payload['body_defects'];
+    if (raw is List) {
+      return raw
+          .map((d) => BodyDefectPoint.fromJson(Map<String, dynamic>.from(d)))
+          .toList();
+    }
+    return fallback ?? const <BodyDefectPoint>[];
   }
 
   // Live Two-Way Sync with Supabase Database (Push pending queue -> Pull remote -> Cache)
@@ -704,39 +1103,55 @@ class AppState extends ChangeNotifier {
         return;
       }
 
-      // 2. Auto-seed Supabase database if tables are currently empty
-      await _supabase.seedDatabaseIfEmpty(
-        vehicles: _vehicles,
-        customers: _customers,
-        rules: _maintenanceRules,
-        rentals: _rentals,
-        inspections: _inspections,
-      );
+      // Fetch live data from Supabase tables (no automatic mock SeedData upload).
+      // Each fetch returns null on failure; a failed read must never be treated
+      // as "the account has no data", or one hiccup wipes the local workspace.
+      final (
+        remoteVehicles,
+        remoteCustomers,
+        remoteRules,
+        remoteRentals,
+        remoteInspections,
+      ) = await (
+        _supabase.fetchVehicles(),
+        _supabase.fetchCustomers(),
+        _supabase.fetchMaintenanceRules(),
+        _supabase.fetchRentals(),
+        _supabase.fetchInspections(),
+      ).wait;
 
-      // 3. Fetch live data from Supabase tables
-      final remoteVehicles = await _supabase.fetchVehicles();
-      final remoteCustomers = await _supabase.fetchCustomers();
-      final remoteRules = await _supabase.fetchMaintenanceRules();
-      final remoteRentals = await _supabase.fetchRentals();
-      final remoteInspections = await _supabase.fetchInspections();
+      // Do not overwrite locally queued edits if new mutations occurred mid-fetch
+      if (_pendingSyncQueue.isNotEmpty) {
+        _syncError = 'Sebagian data masih tertunda di antrean lokal (${_pendingSyncQueue.length} item).';
+        return;
+      }
 
-      if (remoteVehicles.isNotEmpty) {
+      final failedSections = <String>[];
+      if (remoteVehicles == null) failedSections.add('armada');
+      if (remoteCustomers == null) failedSections.add('pelanggan');
+      if (remoteRules == null) failedSections.add('aturan servis');
+      if (remoteRentals == null) failedSections.add('transaksi sewa');
+      if (remoteInspections == null) failedSections.add('inspeksi');
+
+      if (remoteVehicles != null && (_isGoogleAuthenticated || remoteVehicles.isNotEmpty)) {
         _vehicles = remoteVehicles;
       }
-      if (remoteCustomers.isNotEmpty) {
+      if (remoteCustomers != null && (_isGoogleAuthenticated || remoteCustomers.isNotEmpty)) {
+        // Every account owns its own customer records. The local UI persona is
+        // only a view mode, so it must never hide/clear the owner's data.
         _customers = remoteCustomers;
       }
-      if (remoteRules.isNotEmpty) {
+      if (remoteRules != null && (_isGoogleAuthenticated || remoteRules.isNotEmpty)) {
         _maintenanceRules = remoteRules;
       }
-      if (remoteRentals.isNotEmpty) {
+      if (remoteRentals != null && (_isGoogleAuthenticated || remoteRentals.isNotEmpty)) {
         _rentals = remoteRentals;
         for (final r in _rentals) {
           r.vehicle ??= _vehicles.where((v) => v.id == r.vehicleId).firstOrNull;
           r.customer ??= _customers.where((c) => c.id == r.customerId).firstOrNull;
         }
       }
-      if (remoteInspections.isNotEmpty) {
+      if (remoteInspections != null && (_isGoogleAuthenticated || remoteInspections.isNotEmpty)) {
         _inspections.clear();
         _inspections.addAll(remoteInspections);
       }
@@ -746,11 +1161,18 @@ class AppState extends ChangeNotifier {
           (v) => v.id == _selectedVehicle?.id,
           orElse: () => _vehicles.first,
         );
+      } else {
+        _selectedVehicle = null;
       }
 
       evaluateAllMaintenance();
       reTrainMlModels();
-      _lastSyncTime = DateTime.now();
+      if (failedSections.isEmpty) {
+        _lastSyncTime = DateTime.now();
+      } else {
+        // Keep the last-known-good data and tell the user what did not refresh.
+        _syncError = 'Gagal mengambil data ${failedSections.join(', ')}. Data lokal dipertahankan.';
+      }
       await _persistSnapshotToCache();
     } catch (e) {
       _syncError = e.toString();
@@ -768,7 +1190,8 @@ class AppState extends ChangeNotifier {
     required DateTime end,
     String? excludeRentalId,
   }) {
-    final vehicle = _vehicles.firstWhere((v) => v.id == vehicleId);
+    final vehicle = _vehicles.where((v) => v.id == vehicleId).firstOrNull;
+    if (vehicle == null) return false;
     if (vehicle.status == VehicleStatus.tidakAktif || vehicle.status == VehicleStatus.perawatan) {
       return false;
     }
@@ -798,7 +1221,10 @@ class AppState extends ChangeNotifier {
     String? notes,
   }) {
     // 1. Blacklist check
-    final customer = _customers.firstWhere((c) => c.id == customerId);
+    final customer = _customers.where((c) => c.id == customerId).firstOrNull;
+    if (customer == null) {
+      return 'Pelanggan tidak ditemukan. Muat ulang data lalu coba lagi.';
+    }
     if (customer.isBlacklisted) {
       return 'DITOLAK: Pelanggan terdaftar dalam Daftar Hitam (Blacklist).\nAlasan: ${customer.blacklistReason}';
     }
@@ -813,9 +1239,11 @@ class AppState extends ChangeNotifier {
       return 'KONFLIK JADWAL: Unit kendaraan sudah dibooking/disewa pada rentang tanggal tersebut.';
     }
 
-    final vehicle = _vehicles.firstWhere((v) => v.id == vehicleId);
-    final diffHours = plannedEndTime.difference(startTime).inHours;
-    final durationDays = (diffHours / 24).ceil().clamp(1, 999);
+    final vehicle = _vehicles.where((v) => v.id == vehicleId).firstOrNull;
+    if (vehicle == null) {
+      return 'Unit kendaraan tidak ditemukan. Muat ulang data lalu coba lagi.';
+    }
+    final durationDays = RentalPricing.durationDays(startTime, plannedEndTime);
     final baseAmount = durationDays * dailyRate;
 
     final dateStr = startTime.toIso8601String().substring(0, 10).replaceAll('-', '');
@@ -853,14 +1281,22 @@ class AppState extends ChangeNotifier {
 
     notifyListeners();
 
-    // Persist locally first & queue for sync (offline-first)
+    // Persist locally first & queue the authoritative RPC (offline-first).
+    // The server ignores client pricing and recomputes everything.
     unawaited(_enqueueAndAttemptSync(
       SyncOperation(
         id: const Uuid().v4(),
         type: SyncOperationType.createBooking,
         payload: {
-          'rental': newRental.toJson(),
-          if (vehicle.status == VehicleStatus.booking) 'vehicle_status': VehicleStatus.booking.code,
+          'client_request_id': newId,
+          'rental_id': newId,
+          'customer_id': customerId,
+          'vehicle_id': vehicleId,
+          'start_time': startTime.toIso8601String(),
+          'planned_end_time': plannedEndTime.toIso8601String(),
+          'down_payment': downPayment,
+          'deposit_amount': depositAmount,
+          'notes': notes,
         },
         createdAt: DateTime.now(),
       ),
@@ -878,12 +1314,27 @@ class AppState extends ChangeNotifier {
     String? notes,
     double? depositReceived,
   }) {
-    final rental = _rentals.firstWhere((r) => r.id == rentalId);
+    final rental = _rentals.where((r) => r.id == rentalId).firstOrNull;
+    if (rental == null) {
+      return 'Transaksi sewa tidak ditemukan.';
+    }
     if (rental.rentalStatus == 'ACTIVE') {
       return 'Transaksi ini sudah dalam status AKTIF.';
     }
+    if (rental.rentalStatus == 'COMPLETED' || rental.rentalStatus == 'CANCELLED') {
+      return 'Transaksi berstatus ${rental.rentalStatus} tidak dapat di-checkout.';
+    }
 
-    final vehicle = _vehicles.firstWhere((v) => v.id == rental.vehicleId);
+    final vehicle = _vehicles.where((v) => v.id == rental.vehicleId).firstOrNull;
+    if (vehicle == null) {
+      return 'Unit kendaraan untuk transaksi ini tidak ditemukan.';
+    }
+    if (fuelLevel < 1 || fuelLevel > 8) {
+      return 'Level bahan bakar harus berada pada skala 1/8 hingga 8/8.';
+    }
+    if (odometerStart < vehicle.odometerCurrent) {
+      return 'Odometer awal ($odometerStart km) tidak boleh lebih kecil dari odometer terakhir (${vehicle.odometerCurrent} km).';
+    }
 
     // Record Inspection
     final inspectionId = const Uuid().v4();
@@ -909,15 +1360,18 @@ class AppState extends ChangeNotifier {
 
     notifyListeners();
 
-    // Persist locally first & queue for sync (offline-first handover in garage/basement)
+    // Persist locally first & queue the authoritative check-out RPC.
     unawaited(_enqueueAndAttemptSync(
       SyncOperation(
         id: const Uuid().v4(),
         type: SyncOperationType.checkOut,
         payload: {
-          'inspection': inspection.toJson(),
-          'rental': rental.toJson(),
-          'odometer': odometerStart,
+          'rental_id': rentalId,
+          'odometer_start': odometerStart,
+          'fuel_level': fuelLevel,
+          'body_defects': defects.map((d) => d.toJson()).toList(),
+          'notes': notes,
+          'deposit_received': depositReceived,
         },
         createdAt: DateTime.now(),
       ),
@@ -938,8 +1392,23 @@ class AppState extends ChangeNotifier {
     String? notes,
     bool vehicleNeedsMaintenance = false,
   }) {
-    final rental = _rentals.firstWhere((r) => r.id == rentalId);
-    final vehicle = _vehicles.firstWhere((v) => v.id == rental.vehicleId);
+    final rental = _rentals.where((r) => r.id == rentalId).firstOrNull;
+    if (rental == null) {
+      return {'error': 'Transaksi sewa tidak ditemukan.'};
+    }
+    final vehicle = _vehicles.where((v) => v.id == rental.vehicleId).firstOrNull;
+    if (vehicle == null) {
+      return {'error': 'Unit kendaraan untuk transaksi ini tidak ditemukan.'};
+    }
+
+    if (rental.rentalStatus != 'ACTIVE') {
+      return {
+        'error': 'Pengembalian hanya dapat diproses untuk sewa berstatus AKTIF (status saat ini: ${rental.rentalStatus}).',
+      };
+    }
+    if (fuelLevelEnd < 1 || fuelLevelEnd > 8) {
+      return {'error': 'Level bahan bakar harus berada pada skala 1/8 hingga 8/8.'};
+    }
 
     // Fetch checkout inspection
     final checkoutInsp = _inspections.lastWhere(
@@ -960,38 +1429,20 @@ class AppState extends ChangeNotifier {
       return {'error': 'Odometer akhir tidak boleh lebih kecil dari odometer awal (${checkoutInsp.odometer} km)'};
     }
 
-    // Overtime Calculation
-    // Grace period: 60 minutes. >5 hours: full 1 day
-    double overtimeHours = 0;
-    double overtimeFee = 0;
-    final diffMinutes = actualEndTime.difference(rental.plannedEndTime).inMinutes;
-
-    if (diffMinutes > 60) {
-      overtimeHours = ((diffMinutes - 60) / 60).ceilToDouble();
-      if (overtimeHours > 5) {
-        overtimeFee = rental.dailyRate;
-      } else {
-        overtimeFee = overtimeHours * (rental.dailyRate * 0.10);
-      }
-    }
-
-    // Fuel Fee
-    final fuelDiff = checkoutInsp.fuelLevel - fuelLevelEnd;
-    double fuelFee = 0;
-    if (fuelDiff > 0) {
-      fuelFee = fuelDiff * fuelCostPerBar;
-    }
-
-    // Settlement
-    final totalAmount = rental.baseAmount + overtimeFee + fuelFee + damageFee;
-    final totalPrepaid = rental.downPayment + rental.depositAmount;
-    double netDue = totalAmount - totalPrepaid;
-    double refundDeposit = 0;
-
-    if (netDue < 0) {
-      refundDeposit = netDue.abs();
-      netDue = 0;
-    }
+    final settlement = RentalPricing.settle(
+      startTime: rental.startTime,
+      plannedEndTime: rental.plannedEndTime,
+      actualEndTime: actualEndTime,
+      dailyRate: rental.dailyRate,
+      baseAmount: rental.baseAmount,
+      downPayment: rental.downPayment,
+      depositAmount: rental.depositAmount,
+      startFuelLevel: checkoutInsp.fuelLevel,
+      endFuelLevel: fuelLevelEnd,
+      damageFee: damageFee,
+      fuelCostPerBar: fuelCostPerBar,
+      vehicleNeedsMaintenance: vehicleNeedsMaintenance,
+    );
 
     // Save Return Inspection
     final inspectionId = const Uuid().v4();
@@ -1008,38 +1459,39 @@ class AppState extends ChangeNotifier {
     );
     _inspections.add(inspection);
 
-    // Update Rental
+    // Update Rental (local estimate; the server RPC overwrites this on sync)
     rental.actualEndTime = actualEndTime;
-    rental.overtimeHours = overtimeHours;
-    rental.overtimeFee = overtimeFee;
-    rental.fuelFee = fuelFee;
-    rental.damageFee = damageFee;
-    rental.totalAmount = totalAmount;
-    rental.refundDeposit = refundDeposit;
+    rental.overtimeHours = settlement.overtimeHours;
+    rental.overtimeFee = settlement.overtimeFee;
+    rental.fuelFee = settlement.fuelFee;
+    rental.damageFee = settlement.damageFee;
+    rental.totalAmount = settlement.totalAmount;
+    rental.refundDeposit = settlement.refundDeposit;
     rental.rentalStatus = 'COMPLETED';
-    rental.paymentStatus = netDue == 0 ? 'PAID' : 'SETTLEMENT_REQUIRED';
+    rental.paymentStatus = settlement.netDue == 0 ? 'PAID' : 'SETTLEMENT_REQUIRED';
 
     // Update Vehicle
     vehicle.odometerCurrent = odometerEnd;
-    if (vehicleNeedsMaintenance || damageFee > 500000) {
-      vehicle.status = VehicleStatus.perawatan;
-    } else {
-      vehicle.status = VehicleStatus.tersedia;
-    }
+    vehicle.status = settlement.needsMaintenance ? VehicleStatus.perawatan : VehicleStatus.tersedia;
 
     evaluateAllMaintenance();
     notifyListeners();
 
-    // Persist locally first & queue for sync (offline-first check-in in garage/parking)
+    // Persist locally first & queue the authoritative check-in RPC.
     unawaited(_enqueueAndAttemptSync(
       SyncOperation(
         id: const Uuid().v4(),
         type: SyncOperationType.checkIn,
         payload: {
-          'inspection': inspection.toJson(),
-          'rental': rental.toJson(),
-          'vehicle_status': vehicle.status.code,
-          'odometer': odometerEnd,
+          'rental_id': rentalId,
+          'odometer_end': odometerEnd,
+          'fuel_level_end': fuelLevelEnd,
+          'actual_end_time': actualEndTime.toIso8601String(),
+          'body_defects': defectsEnd.map((d) => d.toJson()).toList(),
+          'damage_fee': damageFee,
+          'fuel_cost_per_bar': fuelCostPerBar,
+          'notes': notes,
+          'vehicle_needs_maintenance': settlement.needsMaintenance,
         },
         createdAt: DateTime.now(),
       ),
@@ -1047,17 +1499,17 @@ class AppState extends ChangeNotifier {
 
     return {
       'success': true,
-      'baseAmount': rental.baseAmount,
-      'overtimeHours': overtimeHours,
-      'overtimeFee': overtimeFee,
-      'fuelDiff': fuelDiff > 0 ? fuelDiff : 0,
-      'fuelFee': fuelFee,
-      'damageFee': damageFee,
-      'totalAmount': totalAmount,
-      'downPayment': rental.downPayment,
-      'depositAmount': rental.depositAmount,
-      'refundDeposit': refundDeposit,
-      'netDue': netDue,
+      'baseAmount': settlement.baseAmount,
+      'overtimeHours': settlement.overtimeHours,
+      'overtimeFee': settlement.overtimeFee,
+      'fuelDiff': settlement.fuelShortfallBars,
+      'fuelFee': settlement.fuelFee,
+      'damageFee': settlement.damageFee,
+      'totalAmount': settlement.totalAmount,
+      'downPayment': settlement.downPayment,
+      'depositAmount': settlement.depositAmount,
+      'refundDeposit': settlement.refundDeposit,
+      'netDue': settlement.netDue,
       'newStatus': vehicle.status.label,
     };
   }
@@ -1148,7 +1600,8 @@ class AppState extends ChangeNotifier {
     required String workshopName,
     required double cost,
   }) {
-    final vehicle = _vehicles.firstWhere((v) => v.id == vehicleId);
+    final vehicle = _vehicles.where((v) => v.id == vehicleId).firstOrNull;
+    if (vehicle == null) return;
     vehicle.odometerCurrent = completedOdometer;
     vehicle.status = VehicleStatus.tersedia;
 

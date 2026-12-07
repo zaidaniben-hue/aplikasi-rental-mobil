@@ -1,6 +1,10 @@
 // Supabase Edge Function: maintenance-monitor
-// Evaluates fleet maintenance thresholds (Green, Yellow, Red)
-// Can be called manually by Flutter or invoked by pg_cron periodic schedule
+// Evaluates fleet maintenance thresholds (Green, Yellow, Red).
+// Can be called manually by Flutter or invoked by pg_cron periodic schedule.
+//
+// SECURITY: runs with the CALLER's JWT (never the service-role key), so it only
+// reads and updates vehicles owned by the authenticated account. Only a MECHANIC
+// or MANAGER active role may run it.
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
@@ -10,28 +14,46 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+function callerClient(req: Request) {
+  const url = Deno.env.get("SUPABASE_URL") ?? "";
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+  const authHeader = req.headers.get("Authorization") ?? "";
+  return createClient(url, anonKey, {
+    global: { headers: { Authorization: authHeader } },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
 
   try {
-    const supabaseClient = createClient(
-      Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
-    );
+    const supabaseClient = callerClient(req);
+    const { data: authData, error: authErr } = await supabaseClient.auth.getUser();
+    if (authErr || !authData.user) {
+      return json({ error: "Autentikasi diperlukan untuk mengevaluasi pemeliharaan." }, 401);
+    }
+    const userId = authData.user.id;
 
-    // 1. Fetch all active vehicles and their rules
+    // Step 2: every authenticated account is the owner of its workspace, so
+    // ownership (owner_id = auth.uid()) is the authorization boundary here.
     const { data: vehicles, error: vehErr } = await supabaseClient
       .from("vehicles")
       .select("id, plate_number, brand, model, odometer_current, status, is_active")
+      .eq("owner_id", userId)
       .eq("is_active", true);
 
     if (vehErr) {
-      return new Response(
-        JSON.stringify({ error: "Gagal mengambil data armada: " + vehErr.message }),
-        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return json({ error: "Gagal mengambil data armada: " + vehErr.message }, 500);
     }
 
     const report: Array<{
@@ -56,7 +78,8 @@ serve(async (req: Request) => {
       const { data: rules } = await supabaseClient
         .from("maintenance_rules")
         .select("*")
-        .eq("vehicle_id", vehicle.id);
+        .eq("vehicle_id", vehicle.id)
+        .eq("owner_id", userId);
 
       let overallHealth: "HIJAU" | "KUNING" | "MERAH" = "HIJAU";
       const alerts: Array<{
@@ -77,15 +100,14 @@ serve(async (req: Request) => {
 
         if (rule.interval_days) {
           const lastDate = new Date(rule.last_service_date);
-          const nextDueDate = new Date(lastDate.getTime() + rule.interval_days * 24 * 60 * 60 * 1000);
+          const nextDueDate = new Date(
+            lastDate.getTime() + rule.interval_days * 24 * 60 * 60 * 1000,
+          );
           daysRemaining = Math.ceil((nextDueDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
         }
 
-        // Check Red (Jatuh Tempo)
         const isKmOverdue = kmRemaining !== null && kmRemaining <= 0;
         const isDateOverdue = daysRemaining !== null && daysRemaining <= 0;
-
-        // Check Yellow (Siaga: <= 500 km or <= 7 days)
         const isKmNear = kmRemaining !== null && kmRemaining <= 500;
         const isDateNear = daysRemaining !== null && daysRemaining <= 7;
 
@@ -113,17 +135,19 @@ serve(async (req: Request) => {
 
       let actionTaken = "NORMAL";
 
-      // If unit is MERAH and currently TERSEDIA, lock to PERAWATAN to prevent unsafe rental
       if (overallHealth === "MERAH" && vehicle.status === "TERSEDIA") {
-        await supabaseClient
+        const { error: lockErr } = await supabaseClient
           .from("vehicles")
           .update({
             status: "PERAWATAN",
             updated_at: new Date().toISOString(),
           })
-          .eq("id", vehicle.id);
+          .eq("id", vehicle.id)
+          .eq("owner_id", userId);
 
-        actionTaken = "LOCKED_TO_PERAWATAN";
+        if (!lockErr) {
+          actionTaken = "LOCKED_TO_PERAWATAN";
+        }
       }
 
       report.push({
@@ -140,25 +164,19 @@ serve(async (req: Request) => {
 
     const summary = {
       totalVehicles: report.length,
-      greenCount: report.filter(r => r.overallHealth === "HIJAU").length,
-      yellowCount: report.filter(r => r.overallHealth === "KUNING").length,
-      redCount: report.filter(r => r.overallHealth === "MERAH").length,
-      lockedCount: report.filter(r => r.actionTaken === "LOCKED_TO_PERAWATAN").length,
+      greenCount: report.filter((r) => r.overallHealth === "HIJAU").length,
+      yellowCount: report.filter((r) => r.overallHealth === "KUNING").length,
+      redCount: report.filter((r) => r.overallHealth === "MERAH").length,
+      lockedCount: report.filter((r) => r.actionTaken === "LOCKED_TO_PERAWATAN").length,
     };
 
-    return new Response(
-      JSON.stringify({
-        success: true,
-        summary,
-        fleetHealth: report,
-      }),
-      { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return json({
+      success: true,
+      summary,
+      fleetHealth: report,
+    });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
-    return new Response(
-      JSON.stringify({ error: message }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return json({ error: message }, 500);
   }
 });

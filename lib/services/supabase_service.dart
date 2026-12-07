@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/models.dart';
+import 'google_oauth_helper.dart';
 
 class SupabaseService {
   static final SupabaseService _instance = SupabaseService._internal();
@@ -13,9 +14,12 @@ class SupabaseService {
   bool _isInitialized = false;
   bool get isConnected => _isInitialized && _client != null;
 
-  static const String defaultUrl = 'https://gmvkixribojgsvnabisn.supabase.co';
-  static const String defaultAnonKey =
-      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdtdmtpeHJpYm9qZ3N2bmFiaXNuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE5NDI4NjQsImV4cCI6MjEwNzUxODg2NH0.p-jMWqtXiRApn2q59mopo6ngdKfhlA8bjRtGddfyAoc';
+  // Configured at build time:
+  //   flutter run --dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=...
+  // Keeping these empty by default prevents accidentally shipping a shared
+  // backend/anon key in release builds. The app falls back to offline/demo mode.
+  static const String defaultUrl = String.fromEnvironment('SUPABASE_URL');
+  static const String defaultAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
 
   static String sanitizeUrl(String rawUrl) {
     var url = rawUrl.trim();
@@ -39,14 +43,31 @@ class SupabaseService {
   String? get supabaseAnonKey => _supabaseAnonKey;
 
   Future<void> initialize({String? url, String? anonKey}) async {
-    final targetUrl = sanitizeUrl(url ?? _supabaseUrl ?? defaultUrl);
+    final rawUrl = (url ?? _supabaseUrl ?? defaultUrl).trim();
     final targetKey = (anonKey ?? _supabaseAnonKey ?? defaultAnonKey).trim();
+
+    if (rawUrl.isEmpty || targetKey.isEmpty) {
+      _client = null;
+      _isInitialized = false;
+      _supabaseUrl = null;
+      _supabaseAnonKey = null;
+      debugPrint(
+        'Supabase credentials not configured; running in offline/demo mode. '
+        'Pass --dart-define=SUPABASE_URL and --dart-define=SUPABASE_ANON_KEY to enable sync.',
+      );
+      return;
+    }
+
+    final targetUrl = sanitizeUrl(rawUrl);
 
     try {
       await Supabase.initialize(
         url: targetUrl,
         // ignore: deprecated_member_use
         anonKey: targetKey,
+        authOptions: const FlutterAuthClientOptions(
+          authFlowType: AuthFlowType.pkce,
+        ),
         debug: true,
       );
       _client = Supabase.instance.client;
@@ -67,81 +88,201 @@ class SupabaseService {
   }
 
   // ==========================================
+  // GOOGLE OAUTH / SUPABASE AUTHENTICATION
+  // ==========================================
+
+  static const String mobileRedirectUri = 'io.supabase.rentdesk://login-callback';
+
+  Session? get currentAuthSession => _client?.auth.currentSession;
+  User? get currentAuthUser => _client?.auth.currentUser;
+  Stream<AuthState>? get authStateChanges => _client?.auth.onAuthStateChange;
+
+  /// Initiates Google OAuth login via Supabase Auth across Web, Android, and Desktop.
+  Future<bool> signInWithGoogle() async {
+    if (!isConnected) {
+      throw Exception('Supabase belum terhubung.');
+    }
+
+    if (isDesktopLoopbackSupported) {
+      return signInWithGoogleDesktopLoopback(client);
+    }
+
+    return client.auth.signInWithOAuth(
+      OAuthProvider.google,
+      redirectTo: kIsWeb ? Uri.base.origin : mobileRedirectUri,
+      authScreenLaunchMode: kIsWeb ? LaunchMode.platformDefault : LaunchMode.externalApplication,
+      queryParams: const {'prompt': 'select_account'},
+    );
+  }
+
+  /// Fetches or provisions the authenticated user's profile row.
+  ///
+  /// Step 2 makes every authenticated account the owner of its workspace.
+  /// `profiles.role` is server-assigned (`MANAGER`) and immutable; the three
+  /// personas are a local UI view mode only. `preferredRole` is kept in the
+  /// signature for callers but never written to the server.
+  Future<Map<String, dynamic>?> fetchOrCreateCurrentProfile({
+    UserRole preferredRole = UserRole.frontDesk,
+  }) async {
+    if (!isConnected || currentAuthUser == null) return null;
+    final user = currentAuthUser!;
+    try {
+      final existing = await client
+          .from('profiles')
+          .select()
+          .eq('id', user.id)
+          .maybeSingle();
+
+      if (existing != null) {
+        return Map<String, dynamic>.from(existing);
+      }
+
+      final meta = user.userMetadata ?? const <String, dynamic>{};
+      final fullName = (meta['full_name'] ?? meta['name'] ?? user.email?.split('@').first ?? 'Petugas RentDesk')
+          .toString();
+      final avatarUrl = meta['avatar_url']?.toString() ?? meta['picture']?.toString();
+
+      final profileData = {
+        'id': user.id,
+        'full_name': fullName,
+        'email': user.email,
+        'avatar_url': avatarUrl,
+        'role': UserRole.manager.code,
+      };
+
+      final inserted = await client
+          .from('profiles')
+          .upsert(profileData)
+          .select()
+          .maybeSingle();
+
+      return inserted != null ? Map<String, dynamic>.from(inserted) : profileData;
+    } catch (e) {
+      debugPrint('Supabase fetchOrCreateCurrentProfile error: $e');
+      return null;
+    }
+  }
+
+  Future<void> signOut() async {
+    if (!isConnected) return;
+    try {
+      await client.auth.signOut();
+    } catch (e) {
+      debugPrint('Supabase signOut error: $e');
+    }
+  }
+
+  // ==========================================
   // SUPABASE DATABASE FETCH OPERATIONS
   // ==========================================
 
-  /// Fetch all fleet vehicles from Supabase
-  Future<List<Vehicle>> fetchVehicles() async {
-    if (!isConnected) return [];
+  static const int _pageSize = 500;
+
+  /// Reads every row of a query in fixed-size pages.
+  ///
+  /// Supabase caps a single response, so unpaginated `select()` silently
+  /// truncates once a table grows past the server limit. Callers must pass a
+  /// deterministic order (including a unique tiebreaker) for stable paging.
+  Future<List<Map<String, dynamic>>> _fetchPaged(
+    Future<dynamic> Function(int from, int to) fetchPage,
+  ) async {
+    final rows = <Map<String, dynamic>>[];
+    var offset = 0;
+    while (true) {
+      final page = await fetchPage(offset, offset + _pageSize - 1) as List;
+      rows.addAll(page.map((row) => Map<String, dynamic>.from(row as Map)));
+      if (page.length < _pageSize) break;
+      offset += _pageSize;
+    }
+    return rows;
+  }
+
+  // The fetch methods below return `null` when the read FAILED (network, RLS,
+  // auth) and an empty list only when the table really is empty. Callers must
+  // never treat a failure as "the account has no data".
+
+  /// Fetch all fleet vehicles from Supabase, or `null` on failure.
+  Future<List<Vehicle>?> fetchVehicles() async {
+    if (!isConnected) return null;
     try {
-      final response = await client
+      final rows = await _fetchPaged((from, to) => client
           .from('vehicles')
           .select()
-          .order('brand', ascending: true);
-      return (response as List).map((row) => Vehicle.fromJson(Map<String, dynamic>.from(row))).toList();
+          .order('brand', ascending: true)
+          .order('id', ascending: true)
+          .range(from, to));
+      return rows.map(Vehicle.fromJson).toList();
     } catch (e) {
       debugPrint('Supabase fetchVehicles error: $e');
-      return [];
+      return null;
     }
   }
 
-  /// Fetch all customers from Supabase
-  Future<List<Customer>> fetchCustomers() async {
-    if (!isConnected) return [];
+  /// Fetch all customers from Supabase, or `null` on failure.
+  Future<List<Customer>?> fetchCustomers() async {
+    if (!isConnected) return null;
     try {
-      final response = await client
+      final rows = await _fetchPaged((from, to) => client
           .from('customers')
           .select()
-          .order('full_name', ascending: true);
-      return (response as List).map((row) => Customer.fromJson(Map<String, dynamic>.from(row))).toList();
+          .order('full_name', ascending: true)
+          .order('id', ascending: true)
+          .range(from, to));
+      return rows.map(Customer.fromJson).toList();
     } catch (e) {
       debugPrint('Supabase fetchCustomers error: $e');
-      return [];
+      return null;
     }
   }
 
-  /// Fetch all rentals from Supabase
-  Future<List<Rental>> fetchRentals() async {
-    if (!isConnected) return [];
+  /// Fetch all rentals from Supabase, or `null` on failure.
+  Future<List<Rental>?> fetchRentals() async {
+    if (!isConnected) return null;
     try {
-      final response = await client
+      final rows = await _fetchPaged((from, to) => client
           .from('rentals')
           .select('*, vehicle:vehicles(*), customer:customers(*)')
-          .order('start_time', ascending: false);
-      return (response as List).map((row) => Rental.fromJson(Map<String, dynamic>.from(row))).toList();
+          .order('start_time', ascending: false)
+          .order('id', ascending: true)
+          .range(from, to));
+      return rows.map(Rental.fromJson).toList();
     } catch (e) {
       debugPrint('Supabase fetchRentals error: $e');
-      return [];
+      return null;
     }
   }
 
-  /// Fetch all maintenance rules from Supabase
-  Future<List<MaintenanceRule>> fetchMaintenanceRules() async {
-    if (!isConnected) return [];
+  /// Fetch all maintenance rules from Supabase, or `null` on failure.
+  Future<List<MaintenanceRule>?> fetchMaintenanceRules() async {
+    if (!isConnected) return null;
     try {
-      final response = await client
+      final rows = await _fetchPaged((from, to) => client
           .from('maintenance_rules')
           .select()
-          .order('service_type', ascending: true);
-      return (response as List).map((row) => MaintenanceRule.fromJson(Map<String, dynamic>.from(row))).toList();
+          .order('service_type', ascending: true)
+          .order('id', ascending: true)
+          .range(from, to));
+      return rows.map(MaintenanceRule.fromJson).toList();
     } catch (e) {
       debugPrint('Supabase fetchMaintenanceRules error: $e');
-      return [];
+      return null;
     }
   }
 
-  /// Fetch all inspections from Supabase
-  Future<List<Inspection>> fetchInspections() async {
-    if (!isConnected) return [];
+  /// Fetch all inspections from Supabase, or `null` on failure.
+  Future<List<Inspection>?> fetchInspections() async {
+    if (!isConnected) return null;
     try {
-      final response = await client
+      final rows = await _fetchPaged((from, to) => client
           .from('inspections')
           .select()
-          .order('created_at', ascending: true);
-      return (response as List).map((row) => Inspection.fromJson(Map<String, dynamic>.from(row))).toList();
+          .order('created_at', ascending: true)
+          .order('id', ascending: true)
+          .range(from, to));
+      return rows.map(Inspection.fromJson).toList();
     } catch (e) {
       debugPrint('Supabase fetchInspections error: $e');
-      return [];
+      return null;
     }
   }
 
@@ -165,28 +306,27 @@ class SupabaseService {
         return false;
       }
 
-      debugPrint('Seeding Supabase database with initial fleet, customers, rules, and rentals...');
+      debugPrint('Seeding Supabase database with initial fleet, customers, and rules...');
 
       // 1. Vehicles
       if (vehicles.isNotEmpty) {
         await client.from('vehicles').upsert(vehicles.map((v) => v.toJson()).toList());
       }
-      // 2. Customers
+      // 2. Customers (owner-scoped; skipped silently if RLS rejects the write)
       if (customers.isNotEmpty) {
-        await client.from('customers').upsert(customers.map((c) => c.toJson()).toList());
+        try {
+          await client.from('customers').upsert(customers.map((c) => c.toJson()).toList());
+        } catch (e) {
+          debugPrint('Supabase seed customers skipped for current role: $e');
+        }
       }
       // 3. Maintenance Rules
       if (rules.isNotEmpty) {
         await client.from('maintenance_rules').upsert(rules.map((r) => r.toJson()).toList());
       }
-      // 4. Rentals
-      if (rentals.isNotEmpty) {
-        await client.from('rentals').upsert(rentals.map((r) => r.toJson()).toList());
-      }
-      // 5. Inspections
-      if (inspections.isNotEmpty) {
-        await client.from('inspections').upsert(inspections.map((i) => i.toJson()).toList());
-      }
+      // 4. Rentals & inspections are intentionally NOT seeded: direct writes are
+      // revoked in Step 2. Real rentals must be created through `create_booking`
+      // (and checkout/check-in through their RPCs) so pricing stays authoritative.
 
       debugPrint('Supabase database seeded successfully!');
       return true;
@@ -264,40 +404,101 @@ class SupabaseService {
     }
   }
 
-  /// Insert Rental
-  Future<bool> insertRental(Rental rental) async {
-    if (!isConnected) return false;
-    try {
-      await client.from('rentals').insert(rental.toJson());
-      return true;
-    } catch (e) {
-      debugPrint('Supabase insertRental error: $e');
-      return false;
+  /// Server-authoritative booking. The vehicle's daily rate, duration, totals,
+  /// blacklist and availability checks are all resolved inside PostgreSQL.
+  Future<Map<String, dynamic>> createBookingRpc({
+    required String customerId,
+    required String vehicleId,
+    required DateTime startTime,
+    required DateTime plannedEndTime,
+    double downPayment = 0,
+    double depositAmount = 0,
+    String? notes,
+    String? clientRequestId,
+    String? rentalId,
+  }) async {
+    if (!isConnected) {
+      throw Exception('Supabase belum terhubung.');
     }
+    final response = await client.rpc('create_booking', params: {
+      'p_customer_id': customerId,
+      'p_vehicle_id': vehicleId,
+      'p_start_time': startTime.toUtc().toIso8601String(),
+      'p_planned_end_time': plannedEndTime.toUtc().toIso8601String(),
+      'p_down_payment': downPayment,
+      'p_deposit_amount': depositAmount,
+      'p_notes': notes,
+      'p_client_request_id': clientRequestId,
+      'p_rental_id': rentalId,
+    });
+    return _asJsonMap(response);
   }
 
-  /// Update Rental
-  Future<bool> updateRental(Rental rental) async {
-    if (!isConnected) return false;
-    try {
-      await client.from('rentals').update(rental.toJson()).eq('id', rental.id);
-      return true;
-    } catch (e) {
-      debugPrint('Supabase updateRental error: $e');
-      return false;
+  /// Server-authoritative check-out. Creates the CHECK_OUT inspection and moves
+  /// the rental/vehicle state atomically.
+  Future<Map<String, dynamic>> checkoutRentalRpc({
+    required String rentalId,
+    required int odometerStart,
+    required int fuelLevel,
+    List<BodyDefectPoint> defects = const [],
+    String? notes,
+    List<String> photoUrls = const [],
+    double? depositReceived,
+    String? paymentMethod,
+  }) async {
+    if (!isConnected) {
+      throw Exception('Supabase belum terhubung.');
     }
+    final response = await client.rpc('checkout_rental', params: {
+      'p_rental_id': rentalId,
+      'p_odometer_start': odometerStart,
+      'p_fuel_level': fuelLevel,
+      'p_defects': defects.map((d) => d.toJson()).toList(),
+      'p_notes': notes,
+      'p_photo_urls': photoUrls,
+      'p_deposit_received': depositReceived,
+      'p_payment_method': paymentMethod,
+    });
+    return _asJsonMap(response);
   }
 
-  /// Insert Inspection
-  Future<bool> insertInspection(Inspection inspection) async {
-    if (!isConnected) return false;
-    try {
-      await client.from('inspections').insert(inspection.toJson());
-      return true;
-    } catch (e) {
-      debugPrint('Supabase insertInspection error: $e');
-      return false;
+  /// Server-authoritative check-in and settlement. Overtime, fuel, damage,
+  /// deposit refund and net-due are calculated only in PostgreSQL.
+  Future<Map<String, dynamic>> checkinRentalRpc({
+    required String rentalId,
+    required int odometerEnd,
+    required int fuelLevelEnd,
+    DateTime? actualEndTime,
+    List<BodyDefectPoint> defects = const [],
+    double damageFee = 0,
+    double fuelCostPerBar = 35000,
+    String? notes,
+    List<String> photoUrls = const [],
+    bool vehicleNeedsMaintenance = false,
+  }) async {
+    if (!isConnected) {
+      throw Exception('Supabase belum terhubung.');
     }
+    final response = await client.rpc('checkin_rental', params: {
+      'p_rental_id': rentalId,
+      'p_odometer_end': odometerEnd,
+      'p_fuel_level_end': fuelLevelEnd,
+      'p_actual_end_time': (actualEndTime ?? DateTime.now()).toUtc().toIso8601String(),
+      'p_defects': defects.map((d) => d.toJson()).toList(),
+      'p_damage_fee': damageFee,
+      'p_fuel_cost_per_bar': fuelCostPerBar,
+      'p_notes': notes,
+      'p_photo_urls': photoUrls,
+      'p_vehicle_needs_maintenance': vehicleNeedsMaintenance,
+    });
+    return _asJsonMap(response);
+  }
+
+  Map<String, dynamic> _asJsonMap(dynamic response) {
+    if (response is Map) {
+      return Map<String, dynamic>.from(response);
+    }
+    return <String, dynamic>{'success': true, 'data': response};
   }
 
   /// Update Maintenance Rule after service

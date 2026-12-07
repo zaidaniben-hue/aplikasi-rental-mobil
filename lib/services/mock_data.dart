@@ -1,10 +1,19 @@
+import 'package:uuid/uuid.dart';
 import '../models/models.dart';
 
 class SeedData {
-  static List<Vehicle> getVehicles() {
+  static const Uuid _uuid = Uuid();
+
+  static String scopedId(String? accountScope, String fallbackId) {
+    final scope = accountScope?.trim().toLowerCase() ?? '';
+    if (scope.isEmpty || scope == 'default') return fallbackId;
+    return _uuid.v5(Namespace.url.value, 'rentdesk:$scope:$fallbackId');
+  }
+
+  static List<Vehicle> getVehicles({String? accountScope}) {
     return [
       Vehicle(
-        id: 'a0000000-0000-4000-a000-000000000001',
+        id: scopedId(accountScope, 'a0000000-0000-4000-a000-000000000001'),
         plateNumber: 'B 1234 ABC',
         vin: 'MHFM1BA3NPK001234',
         engineNumber: '1NR-FE-889123',
@@ -19,7 +28,7 @@ class SeedData {
         dailyRate: 400000,
       ),
       Vehicle(
-        id: 'a0000000-0000-4000-a000-000000000002',
+        id: scopedId(accountScope, 'a0000000-0000-4000-a000-000000000002'),
         plateNumber: 'B 5678 DEF',
         vin: 'MHFM2BA3NPK005678',
         engineNumber: '2GD-FTV-442190',
@@ -34,7 +43,7 @@ class SeedData {
         dailyRate: 650000,
       ),
       Vehicle(
-        id: 'a0000000-0000-4000-a000-000000000003',
+        id: scopedId(accountScope, 'a0000000-0000-4000-a000-000000000003'),
         plateNumber: 'B 9012 GHI',
         vin: 'JHMDD1780PK009012',
         engineNumber: 'L12B-998811',
@@ -49,7 +58,7 @@ class SeedData {
         dailyRate: 350000,
       ),
       Vehicle(
-        id: 'a0000000-0000-4000-a000-000000000004',
+        id: scopedId(accountScope, 'a0000000-0000-4000-a000-000000000004'),
         plateNumber: 'B 3456 JKL',
         vin: 'MMBJRKS10PK003456',
         engineNumber: '4N15-U12389',
@@ -64,7 +73,7 @@ class SeedData {
         dailyRate: 900000,
       ),
       Vehicle(
-        id: 'a0000000-0000-4000-a000-000000000005',
+        id: scopedId(accountScope, 'a0000000-0000-4000-a000-000000000005'),
         plateNumber: 'B 7890 MNO',
         vin: 'MHFM3BA3NPK007890',
         engineNumber: '1GD-FTV-771122',
@@ -79,7 +88,7 @@ class SeedData {
         dailyRate: 950000,
       ),
       Vehicle(
-        id: 'a0000000-0000-4000-a000-000000000006',
+        id: scopedId(accountScope, 'a0000000-0000-4000-a000-000000000006'),
         plateNumber: 'B 2345 PQR',
         vin: 'JTFN1BA3NPK002345',
         engineNumber: '2KD-FTV-662288',
@@ -94,7 +103,7 @@ class SeedData {
         dailyRate: 1100000,
       ),
       Vehicle(
-        id: 'a0000000-0000-4000-a000-000000000007',
+        id: scopedId(accountScope, 'a0000000-0000-4000-a000-000000000007'),
         plateNumber: 'B 6789 STU',
         vin: 'MHKG1BA3NPK006789',
         engineNumber: '3NR-VE-332211',
@@ -111,10 +120,10 @@ class SeedData {
     ];
   }
 
-  static List<Customer> getCustomers() {
+  static List<Customer> getCustomers({String? accountScope}) {
     return [
       Customer(
-        id: 'b0000000-0000-4000-b000-000000000001',
+        id: scopedId(accountScope, 'b0000000-0000-4000-b000-000000000001'),
         nik: '3171012304900001',
         fullName: 'Budi Santoso',
         simNumber: '900412345678',
@@ -124,7 +133,7 @@ class SeedData {
         isBlacklisted: false,
       ),
       Customer(
-        id: 'b0000000-0000-4000-b000-000000000002',
+        id: scopedId(accountScope, 'b0000000-0000-4000-b000-000000000002'),
         nik: '3172021508920003',
         fullName: 'Siti Nurhaliza',
         simNumber: '920823456789',
@@ -134,7 +143,7 @@ class SeedData {
         isBlacklisted: false,
       ),
       Customer(
-        id: 'b0000000-0000-4000-b000-000000000003',
+        id: scopedId(accountScope, 'b0000000-0000-4000-b000-000000000003'),
         nik: '3173032511880005',
         fullName: 'Rudi Hermawan (BLACKLIST)',
         simNumber: '881134567890',
@@ -145,7 +154,7 @@ class SeedData {
         blacklistReason: 'Riwayat penunggakan sewa 21 hari & penahanan kunci cadangan tanpa izin.',
       ),
       Customer(
-        id: 'b0000000-0000-4000-b000-000000000004',
+        id: scopedId(accountScope, 'b0000000-0000-4000-b000-000000000004'),
         nik: '3174041006950002',
         fullName: 'Dewi Lestari',
         simNumber: '950645678901',
@@ -157,12 +166,12 @@ class SeedData {
     ];
   }
 
-  static List<MaintenanceRule> getMaintenanceRules() {
+  static List<MaintenanceRule> getMaintenanceRules({String? accountScope}) {
     final now = DateTime.now();
     return [
       MaintenanceRule(
-        id: 'd0000000-0000-4000-d000-000000000001',
-        vehicleId: 'a0000000-0000-4000-a000-000000000001',
+        id: scopedId(accountScope, 'd0000000-0000-4000-d000-000000000001'),
+        vehicleId: scopedId(accountScope, 'a0000000-0000-4000-a000-000000000001'),
         serviceType: 'Ganti Oli & Filter Mesin',
         intervalKm: 5000,
         intervalDays: 180,
@@ -170,16 +179,16 @@ class SeedData {
         lastServiceDate: now.subtract(const Duration(days: 45)),
       ),
       MaintenanceRule(
-        id: 'd0000000-0000-4000-d000-000000000002',
-        vehicleId: 'a0000000-0000-4000-a000-000000000001',
+        id: scopedId(accountScope, 'd0000000-0000-4000-d000-000000000002'),
+        vehicleId: scopedId(accountScope, 'a0000000-0000-4000-a000-000000000001'),
         serviceType: 'Perpanjangan STNK Tahunan',
         intervalDays: 365,
         lastServiceKm: 0,
         lastServiceDate: now.subtract(const Duration(days: 120)),
       ),
       MaintenanceRule(
-        id: 'd0000000-0000-4000-d000-000000000003',
-        vehicleId: 'a0000000-0000-4000-a000-000000000002',
+        id: scopedId(accountScope, 'd0000000-0000-4000-d000-000000000003'),
+        vehicleId: scopedId(accountScope, 'a0000000-0000-4000-a000-000000000002'),
         serviceType: 'Ganti Oli Mesin Diesel',
         intervalKm: 5000,
         intervalDays: 180,
@@ -187,8 +196,8 @@ class SeedData {
         lastServiceDate: now.subtract(const Duration(days: 60)),
       ),
       MaintenanceRule(
-        id: 'd0000000-0000-4000-d000-000000000004',
-        vehicleId: 'a0000000-0000-4000-a000-000000000005',
+        id: scopedId(accountScope, 'd0000000-0000-4000-d000-000000000004'),
+        vehicleId: scopedId(accountScope, 'a0000000-0000-4000-a000-000000000005'),
         serviceType: 'Ganti Oli Mesin & Filter Solar',
         intervalKm: 5000,
         intervalDays: 180,
@@ -196,8 +205,8 @@ class SeedData {
         lastServiceDate: now.subtract(const Duration(days: 90)),
       ),
       MaintenanceRule(
-        id: 'd0000000-0000-4000-d000-000000000005',
-        vehicleId: 'a0000000-0000-4000-a000-000000000005',
+        id: scopedId(accountScope, 'd0000000-0000-4000-d000-000000000005'),
+        vehicleId: scopedId(accountScope, 'a0000000-0000-4000-a000-000000000005'),
         serviceType: 'Rotasi Ban & Spooring Balancing',
         intervalKm: 10000,
         intervalDays: 180,
@@ -205,8 +214,8 @@ class SeedData {
         lastServiceDate: now.subtract(const Duration(days: 90)),
       ),
       MaintenanceRule(
-        id: 'd0000000-0000-4000-d000-000000000006',
-        vehicleId: 'a0000000-0000-4000-a000-000000000006',
+        id: scopedId(accountScope, 'd0000000-0000-4000-d000-000000000006'),
+        vehicleId: scopedId(accountScope, 'a0000000-0000-4000-a000-000000000006'),
         serviceType: 'Uji Berkala KIR Dishub',
         intervalDays: 180,
         lastServiceKm: 80000,
@@ -215,30 +224,35 @@ class SeedData {
     ];
   }
 
-  static List<Rental> getRentals(List<Vehicle> vehicles, List<Customer> customers) {
+  static List<Rental> getRentals(List<Vehicle> vehicles, List<Customer> customers, {String? accountScope}) {
     final now = DateTime.now();
 
+    final v2Id = scopedId(accountScope, 'a0000000-0000-4000-a000-000000000002');
+    final c1Id = scopedId(accountScope, 'b0000000-0000-4000-b000-000000000001');
+    final v4Id = scopedId(accountScope, 'a0000000-0000-4000-a000-000000000004');
+    final c2Id = scopedId(accountScope, 'b0000000-0000-4000-b000-000000000002');
+
     final v2 = vehicles.firstWhere(
-      (v) => v.id == 'a0000000-0000-4000-a000-000000000002',
+      (v) => v.id == v2Id,
       orElse: () => vehicles.first,
     );
     final c1 = customers.firstWhere(
-      (c) => c.id == 'b0000000-0000-4000-b000-000000000001',
+      (c) => c.id == c1Id,
       orElse: () => customers.first,
     );
 
     final v4 = vehicles.firstWhere(
-      (v) => v.id == 'a0000000-0000-4000-a000-000000000004',
+      (v) => v.id == v4Id,
       orElse: () => vehicles.first,
     );
     final c2 = customers.firstWhere(
-      (c) => c.id == 'b0000000-0000-4000-b000-000000000002',
+      (c) => c.id == c2Id,
       orElse: () => customers.first,
     );
 
     return [
       Rental(
-        id: 'c0000000-0000-4000-c000-000000000001',
+        id: scopedId(accountScope, 'c0000000-0000-4000-c000-000000000001'),
         transactionCode: 'RNT-20260927-1042',
         vehicleId: v2.id,
         customerId: c1.id,
@@ -258,7 +272,7 @@ class SeedData {
         customer: c1,
       ),
       Rental(
-        id: 'c0000000-0000-4000-c000-000000000002',
+        id: scopedId(accountScope, 'c0000000-0000-4000-c000-000000000002'),
         transactionCode: 'RNT-20260928-8819',
         vehicleId: v4.id,
         customerId: c2.id,

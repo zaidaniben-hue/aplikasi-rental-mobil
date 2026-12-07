@@ -57,18 +57,60 @@ BEGIN
 END;
 $$;
 
--- Resolve encryption passphrase from Vault/GUC setting with safe fallback
+-- Private key storage: never commit a fallback passphrase to source control.
+CREATE SCHEMA IF NOT EXISTS private;
+REVOKE ALL ON SCHEMA private FROM PUBLIC;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+        EXECUTE 'REVOKE ALL ON SCHEMA private FROM anon';
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+        EXECUTE 'REVOKE ALL ON SCHEMA private FROM authenticated';
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS private.app_secrets (
+    name       TEXT PRIMARY KEY,
+    secret     TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+REVOKE ALL ON TABLE private.app_secrets FROM PUBLIC;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+        EXECUTE 'REVOKE ALL ON TABLE private.app_secrets FROM anon';
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+        EXECUTE 'REVOKE ALL ON TABLE private.app_secrets FROM authenticated';
+    END IF;
+END $$;
+
+-- Generate a strong random key once. Operators can override it with:
+--   ALTER DATABASE postgres SET "app.settings.pii_encryption_key" = '<key>';
+INSERT INTO private.app_secrets (name, secret)
+SELECT 'pii_encryption_key', encode(gen_random_bytes(32), 'base64')
+WHERE NOT EXISTS (
+    SELECT 1 FROM private.app_secrets WHERE name = 'pii_encryption_key'
+);
+
+-- Resolve the encryption passphrase from a server-side setting, falling back
+-- to the generated key above.
 CREATE OR REPLACE FUNCTION rentdesk_pii_secret()
 RETURNS TEXT
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
+SET search_path = ''
 AS $$
     SELECT COALESCE(
         NULLIF(current_setting('app.settings.pii_encryption_key', TRUE), ''),
-        'rentdesk-pdp-aes256-key-rotate-in-vault'
+        (SELECT secret FROM private.app_secrets WHERE name = 'pii_encryption_key')
     );
 $$;
+
+REVOKE ALL ON FUNCTION rentdesk_pii_secret() FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION encrypt_sensitive_id(p_plain TEXT)
 RETURNS BYTEA

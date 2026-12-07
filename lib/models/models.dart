@@ -46,6 +46,13 @@ enum UserRole {
   final String code;
   final String label;
   const UserRole(this.code, this.label);
+
+  static UserRole fromString(String? val) {
+    return UserRole.values.firstWhere(
+      (e) => e.code.toUpperCase() == (val ?? '').toUpperCase(),
+      orElse: () => UserRole.frontDesk,
+    );
+  }
 }
 
 enum AppTabType {

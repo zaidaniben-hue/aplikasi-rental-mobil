@@ -79,7 +79,7 @@ class _MaintenanceViewState extends State<MaintenanceView> {
     return Scaffold(
       backgroundColor: AppTheme.background,
       body: Padding(
-        padding: EdgeInsets.symmetric(horizontal: isMobile ? 16 : 24, vertical: isMobile ? 16 : 20),
+        padding: EdgeInsets.symmetric(horizontal: isMobile ? 16 : 24, vertical: isMobile ? 10 : 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -275,54 +275,51 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                                 Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
                                       children: [
-                                        Row(
-                                          children: [
-                                            // Plate Badge
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                              decoration: BoxDecoration(
-                                                color: AppTheme.surfaceInput,
-                                                borderRadius: BorderRadius.circular(6),
-                                                border: Border.all(color: AppTheme.border),
+                                        // Plate Badge
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.surfaceInput,
+                                            borderRadius: BorderRadius.circular(6),
+                                            border: Border.all(color: AppTheme.border),
+                                          ),
+                                          child: Text(
+                                            vehicle.plateNumber,
+                                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, fontFamily: 'monospace', color: AppTheme.textPrimary),
+                                          ),
+                                        ),
+                                        // Health Badge
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: statusColor.withValues(alpha: 0.15),
+                                            borderRadius: BorderRadius.circular(6),
+                                            border: Border.all(color: statusColor.withValues(alpha: 0.3)),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                health.overallHealth == HealthLevel.merah
+                                                    ? Icons.cancel_rounded
+                                                    : health.overallHealth == HealthLevel.kuning
+                                                        ? Icons.warning_rounded
+                                                        : Icons.check_circle_rounded,
+                                                size: 13,
+                                                color: statusColor,
                                               ),
-                                              child: Text(
-                                                vehicle.plateNumber,
-                                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, fontFamily: 'monospace', color: AppTheme.textPrimary),
+                                              const SizedBox(width: 5),
+                                              Text(
+                                                health.overallHealth.label,
+                                                style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: statusColor),
                                               ),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            // Health Badge
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                              decoration: BoxDecoration(
-                                                color: statusColor.withValues(alpha: 0.15),
-                                                borderRadius: BorderRadius.circular(6),
-                                                border: Border.all(color: statusColor.withValues(alpha: 0.3)),
-                                              ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  Icon(
-                                                    health.overallHealth == HealthLevel.merah
-                                                        ? Icons.cancel_rounded
-                                                        : health.overallHealth == HealthLevel.kuning
-                                                            ? Icons.warning_rounded
-                                                            : Icons.check_circle_rounded,
-                                                    size: 13,
-                                                    color: statusColor,
-                                                  ),
-                                                  const SizedBox(width: 5),
-                                                  Text(
-                                                    health.overallHealth.label,
-                                                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: statusColor),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
+                                            ],
+                                          ),
                                         ),
                                         Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -761,11 +758,14 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                       child: const Icon(Icons.auto_awesome, color: AppTheme.primaryLight, size: 16),
                     ),
                     const SizedBox(width: 8),
-                    const Text(
-                      'AI Linear Regression Engine',
-                      style: TextStyle(color: AppTheme.primaryLight, fontSize: 11, fontWeight: FontWeight.bold),
+                    const Expanded(
+                      child: Text(
+                        'AI Linear Regression Engine',
+                        style: TextStyle(color: AppTheme.primaryLight, fontSize: 11, fontWeight: FontWeight.bold),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: 6),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(

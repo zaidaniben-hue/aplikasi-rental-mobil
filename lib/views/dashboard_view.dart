@@ -591,26 +591,31 @@ class _DashboardViewState extends State<DashboardView> {
                                         Row(
                                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                           children: [
-                                            Row(
-                                              children: [
-                                                Text(
-                                                  r.transactionCode,
-                                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textPrimary),
-                                                ),
-                                                const SizedBox(width: 8),
-                                                Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                  decoration: BoxDecoration(
-                                                    color: statusColor.withValues(alpha: 0.15),
-                                                    borderRadius: BorderRadius.circular(4),
-                                                    border: Border.all(color: statusColor.withValues(alpha: 0.3)),
+                                            Expanded(
+                                              child: Row(
+                                                children: [
+                                                  Flexible(
+                                                    child: Text(
+                                                      r.transactionCode,
+                                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textPrimary),
+                                                      overflow: TextOverflow.ellipsis,
+                                                    ),
                                                   ),
-                                                  child: Text(
-                                                    r.rentalStatus,
-                                                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: statusColor),
+                                                  const SizedBox(width: 8),
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                    decoration: BoxDecoration(
+                                                      color: statusColor.withValues(alpha: 0.15),
+                                                      borderRadius: BorderRadius.circular(4),
+                                                      border: Border.all(color: statusColor.withValues(alpha: 0.3)),
+                                                    ),
+                                                    child: Text(
+                                                      r.rentalStatus,
+                                                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: statusColor),
+                                                    ),
                                                   ),
-                                                ),
-                                              ],
+                                                ],
+                                              ),
                                             ),
                                             IconButton(
                                               icon: const Icon(Icons.print_outlined, size: 18, color: AppTheme.textMuted),
@@ -729,9 +734,12 @@ class _DashboardViewState extends State<DashboardView> {
                                           children: [
                                             Row(
                                               children: [
-                                                Text(
-                                                  r.transactionCode,
-                                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textPrimary),
+                                                Flexible(
+                                                  child: Text(
+                                                    r.transactionCode,
+                                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textPrimary),
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
                                                 ),
                                                 const SizedBox(width: 8),
                                                 Container(
@@ -974,7 +982,7 @@ class _DashboardViewState extends State<DashboardView> {
     VoidCallback? onTap,
   }) {
     Widget card = Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: AppTheme.surfaceCard,
         borderRadius: BorderRadius.circular(12),
@@ -1004,7 +1012,7 @@ class _DashboardViewState extends State<DashboardView> {
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
           Text(
             count,
             style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color),
@@ -1364,9 +1372,12 @@ class _DashboardViewState extends State<DashboardView> {
                     child: const Icon(Icons.psychology_rounded, size: 16, color: AppTheme.primaryLight),
                   ),
                   const SizedBox(width: 8),
-                  const Text(
-                    'Pusat Intelijen Operasional (4 Model ML)',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: AppTheme.textPrimary),
+                  const Flexible(
+                    child: Text(
+                      'Pusat Intelijen Operasional (4 Model ML)',
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: AppTheme.textPrimary),
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ],
               ),

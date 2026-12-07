@@ -19,6 +19,8 @@ class _LoginViewState extends State<LoginView> {
   bool _obscurePassword = true;
   bool _rememberMe = true;
   bool _isLoading = false;
+  bool _isGoogleLoading = false;
+  bool _showOfflineLogin = false;
   UserRole _selectedRole = UserRole.frontDesk;
   String? _errorMessage;
 
@@ -86,6 +88,25 @@ class _LoginViewState extends State<LoginView> {
       setState(() {
         _errorMessage = 'Kredensial login tidak valid.';
         _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _handleGoogleLogin() async {
+    setState(() {
+      _errorMessage = null;
+      _isGoogleLoading = true;
+    });
+
+    final state = context.read<AppState>();
+    final err = await state.loginWithGoogle(preferredRole: _selectedRole);
+
+    if (mounted) {
+      setState(() {
+        _isGoogleLoading = false;
+        if (err != null) {
+          _errorMessage = err;
+        }
       });
     }
   }
@@ -381,7 +402,7 @@ class _LoginViewState extends State<LoginView> {
         mainAxisSize: MainAxisSize.min,
         children: [
           const Text(
-            'Selamat Datang Kembali',
+            'Selamat Datang di RentDesk',
             style: TextStyle(
               fontSize: 22,
               fontWeight: FontWeight.w800,
@@ -391,14 +412,14 @@ class _LoginViewState extends State<LoginView> {
           ),
           const SizedBox(height: 4),
           const Text(
-            'Silakan masuk dengan akun petugas atau pilih peran demo',
+            'Masuk menggunakan akun Google Anda untuk sinkronisasi & pencadangan data',
             style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
           ),
           const SizedBox(height: 20),
 
           // Role Selector Tabs
           const Text(
-            'PILIH HAK AKSES / PERAN:',
+            'PILIH MODE TAMPILAN (UI):',
             style: TextStyle(color: AppTheme.textMuted, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.5),
           ),
           const SizedBox(height: 8),
@@ -456,152 +477,232 @@ class _LoginViewState extends State<LoginView> {
             const SizedBox(height: 14),
           ],
 
-          // Username / Email field
-          const Text('Nama Pengguna atau Email', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary)),
-          const SizedBox(height: 6),
-          TextFormField(
-            controller: _usernameController,
-            style: const TextStyle(color: AppTheme.textPrimary, fontSize: 13),
-            decoration: const InputDecoration(
-              hintText: 'nama@rentdesk.id atau username',
-              prefixIcon: Icon(Icons.account_circle_outlined, size: 18, color: AppTheme.textMuted),
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // Password field
-          const Text('Kata Sandi', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary)),
-          const SizedBox(height: 6),
-          TextFormField(
-            controller: _passwordController,
-            obscureText: _obscurePassword,
-            style: const TextStyle(color: AppTheme.textPrimary, fontSize: 13),
-            onFieldSubmitted: (_) => _handleLogin(),
-            decoration: InputDecoration(
-              hintText: '••••••••••••',
-              prefixIcon: const Icon(Icons.lock_outline_rounded, size: 18, color: AppTheme.textMuted),
-              suffixIcon: IconButton(
-                icon: Icon(
-                  _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                  size: 18,
-                  color: AppTheme.textMuted,
-                ),
-                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-
-          // Remember Me Checkbox
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: Checkbox(
-                      value: _rememberMe,
-                      activeColor: AppTheme.primary,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                      onChanged: (val) => setState(() => _rememberMe = val ?? true),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  const Text('Ingat sesi login', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                ],
-              ),
-              const Text(
-                'Lupa sandi?',
-                style: TextStyle(fontSize: 12, color: AppTheme.primary, fontWeight: FontWeight.w600),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-
-          // Login Button
+          // Primary Google OAuth Login Button
           SizedBox(
             width: double.infinity,
             child: ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.primary,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                backgroundColor: Colors.white,
+                foregroundColor: const Color(0xFF0F172A),
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  side: const BorderSide(color: AppTheme.border),
+                ),
               ),
-              onPressed: _isLoading ? null : _handleLogin,
-              child: _isLoading
+              onPressed: _isGoogleLoading || _isLoading ? null : _handleGoogleLogin,
+              child: _isGoogleLoading
                   ? const SizedBox(
                       width: 18,
                       height: 18,
-                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                      child: CircularProgressIndicator(color: AppTheme.primary, strokeWidth: 2),
                     )
-                  : const Row(
+                  : Row(
                       mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('Masuk ke Sistem', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-                        SizedBox(width: 8),
-                        Icon(Icons.arrow_forward_rounded, size: 16),
+                        SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CustomPaint(painter: _GoogleLogoPainter()),
+                        ),
+                        const SizedBox(width: 10),
+                        const Flexible(
+                          child: Text(
+                            'Masuk dengan Google',
+                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                       ],
                     ),
             ),
           ),
-          const SizedBox(height: 20),
-
-          // Quick Demo Fill
+          const SizedBox(height: 8),
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
-              color: AppTheme.surfaceInput,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppTheme.border),
+              color: AppTheme.primary.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.primary.withValues(alpha: 0.25)),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: const Row(
               children: [
-                const Row(
-                  children: [
-                    Icon(Icons.touch_app_rounded, size: 14, color: AppTheme.primary),
-                    SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        'Pintasan Uji Coba Cepat (Demo):',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.textSecondary),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    _demoChip(
-                      label: 'Kasir Front Desk (4 Tab)',
-                      role: UserRole.frontDesk,
-                      email: 'kasir@rentdesk.id',
-                    ),
-                    _demoChip(
-                      label: 'Koordinator Mekanik (4 Tab)',
-                      role: UserRole.mechanic,
-                      email: 'mekanik@rentdesk.id',
-                    ),
-                    _demoChip(
-                      label: 'Manajer / Owner (6 Tab)',
-                      role: UserRole.manager,
-                      email: 'owner@rentdesk.id',
-                    ),
-                  ],
+                Icon(Icons.verified_user_outlined, size: 14, color: AppTheme.primaryLight),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Login Google memakai Supabase Auth (JWT). Setiap akun adalah pemilik datanya sendiri; NIK/KTP/SIM disamarkan di UI.',
+                    style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                  ),
                 ),
               ],
             ),
           ),
+          const SizedBox(height: 16),
+
+          // Divider + Offline/Demo fallback toggle
+          Row(
+            children: [
+              const Expanded(child: Divider(color: AppTheme.border)),
+              Flexible(
+                flex: 6,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppTheme.textMuted,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: () => setState(() => _showOfflineLogin = !_showOfflineLogin),
+                  icon: Icon(
+                    _showOfflineLogin ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                    size: 16,
+                  ),
+                  label: const Text(
+                    'Masuk Mode Offline / Demo',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const Expanded(child: Divider(color: AppTheme.border)),
+            ],
+          ),
+
+          if (_showOfflineLogin) ...[
+            const SizedBox(height: 10),
+            // Username / Email field
+            const Text('Nama Pengguna atau Email (Lokal)', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary)),
+            const SizedBox(height: 6),
+            TextFormField(
+              controller: _usernameController,
+              style: const TextStyle(color: AppTheme.textPrimary, fontSize: 13),
+              decoration: const InputDecoration(
+                hintText: 'nama@rentdesk.id atau username',
+                prefixIcon: Icon(Icons.account_circle_outlined, size: 18, color: AppTheme.textMuted),
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Password field
+            const Text('Kata Sandi', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary)),
+            const SizedBox(height: 6),
+            TextFormField(
+              controller: _passwordController,
+              obscureText: _obscurePassword,
+              style: const TextStyle(color: AppTheme.textPrimary, fontSize: 13),
+              onFieldSubmitted: (_) => _handleLogin(),
+              decoration: InputDecoration(
+                hintText: '••••••••••••',
+                prefixIcon: const Icon(Icons.lock_outline_rounded, size: 18, color: AppTheme.textMuted),
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                    size: 18,
+                    color: AppTheme.textMuted,
+                  ),
+                  onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            Row(
+              children: [
+                SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: Checkbox(
+                    value: _rememberMe,
+                    activeColor: AppTheme.primary,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                    onChanged: (val) => setState(() => _rememberMe = val ?? true),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Text('Ingat sesi offline', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.primary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: _isLoading || _isGoogleLoading ? null : _handleLogin,
+                child: _isLoading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                      )
+                    : const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text('Masuk Lokal / Offline', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                          SizedBox(width: 8),
+                          Icon(Icons.arrow_forward_rounded, size: 16),
+                        ],
+                      ),
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Quick Demo Fill
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppTheme.surfaceInput,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppTheme.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.touch_app_rounded, size: 14, color: AppTheme.primary),
+                      SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Pintasan Uji Coba Cepat (Demo):',
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.textSecondary),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      _demoChip(
+                        label: 'Kasir Front Desk (4 Tab)',
+                        role: UserRole.frontDesk,
+                        email: 'kasir@rentdesk.id',
+                      ),
+                      _demoChip(
+                        label: 'Koordinator Mekanik (4 Tab)',
+                        role: UserRole.mechanic,
+                        email: 'mekanik@rentdesk.id',
+                      ),
+                      _demoChip(
+                        label: 'Manajer / Owner (6 Tab)',
+                        role: UserRole.manager,
+                        email: 'owner@rentdesk.id',
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -681,4 +782,48 @@ class _LoginViewState extends State<LoginView> {
       ),
     );
   }
+}
+
+class _GoogleLogoPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final strokeWidth = size.width * 0.2;
+    final rect = Rect.fromLTWH(
+      strokeWidth / 2,
+      strokeWidth / 2,
+      size.width - strokeWidth,
+      size.height - strokeWidth,
+    );
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.butt;
+
+    // Red top-left arc
+    paint.color = const Color(0xFFEA4335);
+    canvas.drawArc(rect, -2.55, 1.85, false, paint);
+    // Yellow left arc
+    paint.color = const Color(0xFFFBBC05);
+    canvas.drawArc(rect, 2.35, 1.4, false, paint);
+    // Green bottom arc
+    paint.color = const Color(0xFF34A853);
+    canvas.drawArc(rect, 0.72, 1.65, false, paint);
+    // Blue right arc
+    paint.color = const Color(0xFF4285F4);
+    canvas.drawArc(rect, -0.1, 0.85, false, paint);
+
+    // Blue horizontal bar
+    final barPaint = Paint()
+      ..color = const Color(0xFF4285F4)
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.butt;
+    canvas.drawLine(
+      Offset(size.width * 0.5, size.height * 0.5),
+      Offset(size.width * 0.94, size.height * 0.5),
+      barPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

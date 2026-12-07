@@ -1,12 +1,189 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:uuid/uuid.dart';
 import '../models/models.dart';
 import '../providers/app_state.dart';
+import '../services/privacy_security_service.dart';
+import '../services/rental_pricing.dart';
 import '../theme/app_theme.dart';
 import 'car_damage_inspector.dart';
 
 class QuickActionDialogs {
   static final currencyFormat = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
+
+  /// Dialog Tambah Penyewa Baru (dengan persetujuan PDP & enkripsi NIK/SIM)
+  static Future<Customer?> showAddCustomerDialog(BuildContext context, AppState state) {
+    final nameController = TextEditingController();
+    final nikController = TextEditingController();
+    final simController = TextEditingController();
+    final phoneController = TextEditingController();
+    final emailController = TextEditingController();
+    final addressController = TextEditingController();
+    bool piiConsent = true;
+    String? formError;
+
+    return showDialog<Customer>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          backgroundColor: AppTheme.surfaceCard,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: AppTheme.border),
+          ),
+          title: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppTheme.primary.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.person_add_alt_1_rounded, color: AppTheme.primaryLight, size: 18),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Tambah Penyewa Baru',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
+                ),
+              ),
+              IconButton(
+                onPressed: () => Navigator.pop(ctx),
+                icon: const Icon(Icons.close_rounded, color: AppTheme.textMuted),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (formError != null) ...[
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(bottom: 10),
+                      decoration: BoxDecoration(
+                        color: AppTheme.danger.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppTheme.danger.withValues(alpha: 0.4)),
+                      ),
+                      child: Text(formError!, style: const TextStyle(fontSize: 11, color: Color(0xFFFCA5A5))),
+                    ),
+                  ],
+                  TextField(
+                    controller: nameController,
+                    decoration: const InputDecoration(labelText: 'Nama Lengkap Sesuai e-KTP *'),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: nikController,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'NIK (16 Digit) *'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: simController,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Nomor SIM A *'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: phoneController,
+                          keyboardType: TextInputType.phone,
+                          decoration: const InputDecoration(labelText: 'No. HP / WhatsApp *'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: emailController,
+                          keyboardType: TextInputType.emailAddress,
+                          decoration: const InputDecoration(labelText: 'Email (Opsional)'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: addressController,
+                    maxLines: 2,
+                    decoration: const InputDecoration(labelText: 'Alamat Domisili (Opsional)'),
+                  ),
+                  const SizedBox(height: 10),
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    activeColor: AppTheme.primary,
+                    value: piiConsent,
+                    onChanged: (v) => setDlgState(() => piiConsent = v ?? false),
+                    title: const Text(
+                      'Penyewa menyetujui penyimpanan terenkripsi NIK/SIM (retensi 365 hari, UU PDP).',
+                      style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal', style: TextStyle(color: AppTheme.textMuted)),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, foregroundColor: Colors.white),
+              icon: const Icon(Icons.save_rounded, size: 16),
+              label: const Text('Simpan Penyewa'),
+              onPressed: () {
+                final name = nameController.text.trim();
+                final nik = nikController.text.trim();
+                final sim = simController.text.trim();
+                final phone = phoneController.text.trim();
+
+                if (name.isEmpty || nik.isEmpty || sim.isEmpty || phone.isEmpty) {
+                  setDlgState(() => formError = 'Nama, NIK, Nomor SIM, dan No. HP wajib diisi.');
+                  return;
+                }
+                if (!piiConsent) {
+                  setDlgState(() => formError = 'Persetujuan perlindungan data pribadi (UU PDP) wajib dicentang.');
+                  return;
+                }
+
+                final now = DateTime.now();
+                final customer = Customer(
+                  id: const Uuid().v4(),
+                  nik: nik,
+                  fullName: name,
+                  simNumber: sim,
+                  phoneNumber: phone,
+                  email: emailController.text.trim().isEmpty ? null : emailController.text.trim(),
+                  address: addressController.text.trim().isEmpty ? null : addressController.text.trim(),
+                  piiConsentAt: now,
+                  retentionExpiresAt: PrivacySecurityService.computeRetentionExpiry(from: now),
+                );
+                state.addCustomer(customer);
+                Navigator.pop(ctx, customer);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   // 1. DIALOG SEWA / BOOKING BARU (Ctrl+N)
   static void showNewBookingDialog(BuildContext context, AppState state, {Vehicle? preselectedVehicle}) {
@@ -80,12 +257,39 @@ class QuickActionDialogs {
                     const Divider(height: 20),
 
                     // Customer Selection
-                    const Text('Data Penyewa:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppTheme.textPrimary)),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Data Penyewa:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppTheme.textPrimary)),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            foregroundColor: AppTheme.primaryLight,
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () async {
+                            final created = await showAddCustomerDialog(ctx, state);
+                            if (created != null) {
+                              setDlgState(() => selectedCustomer = created);
+                            }
+                          },
+                          icon: const Icon(Icons.person_add_alt_1_rounded, size: 15),
+                          label: const Text('+ Tambah Penyewa', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 6),
                     DropdownButtonFormField<Customer>(
                       initialValue: selectedCustomer,
                       isExpanded: true,
                       dropdownColor: AppTheme.surfaceCard,
+                      hint: Text(
+                        state.customers.isEmpty
+                            ? 'Belum ada penyewa — klik + Tambah Penyewa'
+                            : 'Pilih penyewa...',
+                        style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                      ),
                       decoration: const InputDecoration(
                         contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
@@ -187,6 +391,12 @@ class QuickActionDialogs {
                       initialValue: selectedVehicle,
                       isExpanded: true,
                       dropdownColor: AppTheme.surfaceCard,
+                      hint: Text(
+                        state.vehicles.isEmpty
+                            ? 'Belum ada unit — tambah di Katalog Armada (Manajer)'
+                            : 'Pilih unit armada...',
+                        style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                      ),
                       decoration: const InputDecoration(
                         contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
@@ -674,32 +884,27 @@ class QuickActionDialogs {
           final odoEnd = int.tryParse(odoController.text) ?? startOdo;
           final damageFee = double.tryParse(damageFeeController.text) ?? 0.0;
 
-          // Overtime calculation
-          double overtimeHours = 0;
-          double overtimeFee = 0;
-          final diffMinutes = returnTime.difference(rental.plannedEndTime).inMinutes;
-          if (diffMinutes > 60) {
-            overtimeHours = ((diffMinutes - 60) / 60).ceilToDouble();
-            if (overtimeHours > 5) {
-              overtimeFee = rental.dailyRate;
-            } else {
-              overtimeFee = overtimeHours * (rental.dailyRate * 0.10);
-            }
-          }
-
-          // Fuel shortfall fee
-          final fuelDiff = startFuel - fuelLevel;
-          final fuelFee = fuelDiff > 0 ? fuelDiff * 35000.0 : 0.0;
-
-          // Settlement
-          final totalAmount = rental.baseAmount + overtimeFee + fuelFee + damageFee;
-          final totalPrepaid = rental.downPayment + rental.depositAmount;
-          double netDue = totalAmount - totalPrepaid;
-          double refundDeposit = 0;
-          if (netDue < 0) {
-            refundDeposit = netDue.abs();
-            netDue = 0;
-          }
+          // Pricing preview comes from the same pure helper used by the local
+          // optimistic state; the server RPC remains authoritative on sync.
+          final settlement = RentalPricing.settle(
+            startTime: rental.startTime,
+            plannedEndTime: rental.plannedEndTime,
+            actualEndTime: returnTime,
+            dailyRate: rental.dailyRate,
+            baseAmount: rental.baseAmount,
+            downPayment: rental.downPayment,
+            depositAmount: rental.depositAmount,
+            startFuelLevel: startFuel,
+            endFuelLevel: fuelLevel,
+            damageFee: damageFee,
+          );
+          final overtimeHours = settlement.overtimeHours;
+          final overtimeFee = settlement.overtimeFee;
+          final fuelDiff = settlement.fuelShortfallBars;
+          final fuelFee = settlement.fuelFee;
+          final totalAmount = settlement.totalAmount;
+          final netDue = settlement.netDue;
+          final refundDeposit = settlement.refundDeposit;
 
           return Dialog(
             backgroundColor: AppTheme.surfaceCard,
