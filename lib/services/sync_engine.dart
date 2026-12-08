@@ -84,47 +84,68 @@ class SyncEngine {
     _isFlushing = true;
     try {
       int flushed = 0;
-      final remaining = <SyncOperation>[];
       bool stopOnFailure = false;
 
-      for (final op in _queue) {
-        if (stopOnFailure) {
-          remaining.add(op);
-          continue;
+      // Process the queue in passes. A pass works on a snapshot so operations
+      // enqueued while an HTTP call is in flight (for example a vehicle plus its
+      // default service schedule) do not trigger a concurrent-modification
+      // error, and they are picked up by the next pass instead of being lost.
+      for (var pass = 0; pass < 5; pass++) {
+        final snapshot = List<SyncOperation>.of(_queue);
+        if (snapshot.isEmpty) break;
+        final snapshotIds = snapshot.map((op) => op.id).toSet();
+        final remaining = <SyncOperation>[];
+        var processedAny = false;
+
+        for (final op in snapshot) {
+          if (stopOnFailure) {
+            remaining.add(op);
+            continue;
+          }
+
+          // Already gave up on this one; never retry it automatically.
+          if (op.isDeadLetter) {
+            remaining.add(op);
+            continue;
+          }
+
+          processedAny = true;
+          final failure = await _execute(op);
+          if (failure == null) {
+            flushed++;
+          } else {
+            final retries = op.retryCount + 1;
+            final isDead = failure.permanent || retries >= maxRetries;
+            remaining.add(
+              op.copyWith(
+                retryCount: retries,
+                lastError: isDead && !failure.permanent
+                    ? 'Gagal ${op.type.label} setelah $retries percobaan: ${failure.message}'
+                    : failure.message,
+                isDeadLetter: isDead,
+              ),
+            );
+            // A permanent failure will never succeed on retry, so keep replaying
+            // the rest of the queue. Transient failures stop the batch so later
+            // operations do not overtake each other.
+            if (!failure.permanent) stopOnFailure = true;
+          }
         }
 
-        // Already gave up on this one; never retry it automatically.
-        if (op.isDeadLetter) {
-          remaining.add(op);
-          continue;
-        }
+        final queuedDuringPass =
+            _queue.where((op) => !snapshotIds.contains(op.id)).toList();
+        // Do not resurrect an operation the user discarded while it was being
+        // executed (e.g. a permanent failure that is already dead-lettered).
+        final stillQueuedIds = _queue.map((op) => op.id).toSet();
+        final retained = remaining.where((op) => stillQueuedIds.contains(op.id)).toList();
+        _queue
+          ..clear()
+          ..addAll(retained)
+          ..addAll(queuedDuringPass);
+        await _persist(_queue);
 
-        final failure = await _execute(op);
-        if (failure == null) {
-          flushed++;
-        } else {
-          final retries = op.retryCount + 1;
-          final isDead = failure.permanent || retries >= maxRetries;
-          remaining.add(
-            op.copyWith(
-              retryCount: retries,
-              lastError: isDead && !failure.permanent
-                  ? 'Gagal ${op.type.label} setelah $retries percobaan: ${failure.message}'
-                  : failure.message,
-              isDeadLetter: isDead,
-            ),
-          );
-          // A permanent failure will never succeed on retry, so keep replaying
-          // the rest of the queue. Transient failures stop the batch so later
-          // operations do not overtake each other.
-          if (!failure.permanent) stopOnFailure = true;
-        }
+        if (stopOnFailure || !processedAny || queuedDuringPass.isEmpty) break;
       }
-
-      _queue
-        ..clear()
-        ..addAll(remaining);
-      await _persist(_queue);
 
       if (flushed > 0 && _queue.isEmpty) {
         await onAllFlushed();

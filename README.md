@@ -86,7 +86,7 @@ preferences, rental history).
 
   ```bash
   supabase secrets set AI_API_KEY=<gemini-api-key>
-  supabase secrets set AI_MODEL=<gemini-model-id>   # e.g. gemini-2.0-flash
+  supabase secrets set AI_MODEL=<gemini-model-id>   # e.g. gemini-3.8-flash
   ```
 
 - The recommendation UI is online-only (the search button is disabled in
@@ -106,6 +106,31 @@ preferences, rental history).
   set a secret `PUBLIC_SUPABASE_KEY` with your `sb_publishable_...` value.
 - No PII (NIK/SIM/phone/email/name/plate/VIN) ever leaves the device; only
   anonymized rental-history context is sent with the request.
+
+## Maintenance schedules
+
+- Every new unit automatically receives a default service schedule based on its
+  fuel type (`lib/services/maintenance_schedule.dart`):
+  petrol gets oil 5.000 km / 180 days, periodic service 10.000 km / 365 days,
+  tyre rotation, air/cabin filter, brake fluid, spark plugs, timing belt, battery
+  and STNK; diesel swaps spark plugs for glow plugs and adds a fuel filter;
+  EVs skip oil/plugs.
+- The countdown starts at the odometer when the unit is added. Crossing an
+  interval marks the item `LEWAT`, turns the unit red and locks it to
+  `PERAWATAN` until the service is recorded.
+- Existing owner fleets are backfilled once after a successful Supabase read;
+  the backfill only touches vehicles with **zero** rules, so deleting an
+  optional item (e.g. Timing Belt) is permanent. Rule ids are deterministic, so
+  repeated backfills cannot create duplicates.
+- **Atur Jadwal Servis** lets a mechanic/manager add, edit or delete items per
+  unit (name, every N km, every N days, last service odometer/date).
+- Recording a service ticks only the items that were actually done; unselected
+  items keep counting, and the unit stays locked if another item is still due.
+- Schedules sync through `upsert_maintenance_rule` / `delete_maintenance_rule`
+  and a vehicle's `PERAWATAN` lock is queued as a vehicle update so the next
+  sync cannot silently unlock it offline.
+- Vehicle categories now include `SEDAN` and `SPORT`; the schema change lives in
+  `supabase/migrations/20261208000200_add_vehicle_categories.sql`.
 
 ## Security model (Step 2)
 

@@ -499,24 +499,44 @@ class SupabaseService {
     return <String, dynamic>{'success': true, 'data': response};
   }
 
-  /// Update Maintenance Rule after service
-  Future<bool> updateMaintenanceRule({
+  /// Insert or update maintenance schedules.
+  ///
+  /// Throws on failure (including a [PostgrestException]) so the sync queue can
+  /// surface the server's real reason instead of a generic connection error.
+  Future<void> upsertMaintenanceRules(List<MaintenanceRule> rules) async {
+    if (!isConnected) {
+      throw Exception('Supabase belum terhubung.');
+    }
+    if (rules.isEmpty) return;
+    await client.from('maintenance_rules').upsert(rules.map((r) => r.toJson()).toList());
+  }
+
+  /// Delete maintenance schedules by id.
+  Future<void> deleteMaintenanceRules(List<String> ruleIds) async {
+    if (!isConnected) {
+      throw Exception('Supabase belum terhubung.');
+    }
+    if (ruleIds.isEmpty) return;
+    await client.from('maintenance_rules').delete().inFilter('id', ruleIds);
+  }
+
+  /// Update Maintenance Rule after service.
+  ///
+  /// Throws on failure so a rejected update is not reported as a successful
+  /// service completion.
+  Future<void> updateMaintenanceRule({
     required String vehicleId,
     required String serviceType,
     required int lastServiceKm,
     required DateTime lastServiceDate,
   }) async {
-    if (!isConnected) return false;
-    try {
-      await client.from('maintenance_rules').update({
-        'last_service_km': lastServiceKm,
-        'last_service_date': lastServiceDate.toIso8601String().substring(0, 10),
-      }).eq('vehicle_id', vehicleId).eq('service_type', serviceType);
-      return true;
-    } catch (e) {
-      debugPrint('Supabase updateMaintenanceRule error: $e');
-      return false;
+    if (!isConnected) {
+      throw Exception('Supabase belum terhubung.');
     }
+    await client.from('maintenance_rules').update({
+      'last_service_km': lastServiceKm,
+      'last_service_date': lastServiceDate.toIso8601String().substring(0, 10),
+    }).eq('vehicle_id', vehicleId).eq('service_type', serviceType);
   }
 
   /// Log Physical Maintenance to maintenance_logs

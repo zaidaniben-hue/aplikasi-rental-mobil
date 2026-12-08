@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/car_recommendation.dart';
 import '../models/models.dart';
+import '../models/vehicle_category.dart';
 import '../providers/app_state.dart';
 import '../services/car_recommendation_service.dart';
 import '../services/supabase_service.dart';
@@ -355,7 +356,7 @@ class _CarRecommendationPanelState extends State<CarRecommendationPanel> {
                     Text(recommended.displayName, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: AppTheme.textPrimary)),
                     const SizedBox(height: 2),
                     Text(
-                      '${recommended.category} • ${recommended.transmission} • ${recommended.fuelType}',
+                      '${vehicleCategoryLabel(recommended.category)} • ${recommended.transmission} • ${recommended.fuelType}',
                       style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary),
                     ),
                     const SizedBox(height: 2),

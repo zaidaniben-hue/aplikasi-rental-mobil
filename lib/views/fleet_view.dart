@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 import '../models/models.dart';
+import '../models/vehicle_category.dart';
 import '../providers/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/quick_action_dialogs.dart';
@@ -194,12 +195,14 @@ class FleetView extends StatelessWidget {
                             hint: const Text('Kategori', style: TextStyle(color: AppTheme.textDim, fontSize: 12)),
                             icon: const Icon(Icons.arrow_drop_down, color: AppTheme.textMuted, size: 18),
                             isExpanded: true,
-                            items: const [
-                              DropdownMenuItem(value: null, child: Text('Semua Kategori')),
-                              DropdownMenuItem(value: 'CITY_CAR', child: Text('City Car')),
-                              DropdownMenuItem(value: 'MPV', child: Text('MPV')),
-                              DropdownMenuItem(value: 'SUV', child: Text('SUV')),
-                              DropdownMenuItem(value: 'MINIBUS', child: Text('Minibus')),
+                            items: [
+                              const DropdownMenuItem(value: null, child: Text('Semua Kategori')),
+                              ...vehicleCategories.map(
+                                (category) => DropdownMenuItem<String?>(
+                                  value: category.code,
+                                  child: Text(category.label),
+                                ),
+                              ),
                             ],
                             onChanged: (val) => state.setCategoryFilter(val),
                           ),
@@ -272,12 +275,14 @@ class FleetView extends StatelessWidget {
                             hint: const Text('Semua Tipe', style: TextStyle(color: AppTheme.textDim, fontSize: 12)),
                             icon: const Icon(Icons.arrow_drop_down, color: AppTheme.textMuted, size: 18),
                             isExpanded: true,
-                            items: const [
-                              DropdownMenuItem(value: null, child: Text('Semua Kategori')),
-                              DropdownMenuItem(value: 'CITY_CAR', child: Text('City Car')),
-                              DropdownMenuItem(value: 'MPV', child: Text('MPV')),
-                              DropdownMenuItem(value: 'SUV', child: Text('SUV')),
-                              DropdownMenuItem(value: 'MINIBUS', child: Text('Minibus')),
+                            items: [
+                              const DropdownMenuItem(value: null, child: Text('Semua Kategori')),
+                              ...vehicleCategories.map(
+                                (category) => DropdownMenuItem<String?>(
+                                  value: category.code,
+                                  child: Text(category.label),
+                                ),
+                              ),
                             ],
                             onChanged: (val) => state.setCategoryFilter(val),
                           ),
@@ -473,7 +478,7 @@ class FleetView extends StatelessWidget {
                                         ),
                                         const SizedBox(height: 2),
                                         Text(
-                                          '${v.category} • ${v.transmission == 'OTOMATIS' ? 'AT' : 'MT'} • ${NumberFormat('#,###').format(v.odometerCurrent)} km',
+                                          '${vehicleCategoryLabel(v.category)} • ${v.transmission == 'OTOMATIS' ? 'AT' : 'MT'} • ${NumberFormat('#,###').format(v.odometerCurrent)} km',
                                           style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
                                         ),
                                         const SizedBox(height: 8),
@@ -544,7 +549,7 @@ class FleetView extends StatelessWidget {
                                                 overflow: TextOverflow.ellipsis,
                                               ),
                                               Text(
-                                                '${v.category} • Thn ${v.yearMade}',
+                                                '${vehicleCategoryLabel(v.category)} • Thn ${v.yearMade}',
                                                 style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
@@ -843,7 +848,7 @@ class FleetView extends StatelessWidget {
         _specTile('Tarif Sewa Harian', currency.format(selected.dailyRate), isHighlight: true),
         _specTile('Odometer Saat Ini', '${NumberFormat('#,###').format(selected.odometerCurrent)} km'),
         _specTile('Transmisi', selected.transmission == 'OTOMATIS' ? 'Otomatis (AT)' : 'Manual (MT)'),
-        _specTile('Kategori Kendaraan', selected.category),
+        _specTile('Kategori Kendaraan', vehicleCategoryLabel(selected.category)),
         _specTile('Jenis Bahan Bakar', selected.fuelType),
         _specTile('Nomor Rangka (VIN)', selected.vin),
         _specTile('Nomor Mesin', selected.engineNumber),
@@ -1135,11 +1140,13 @@ class FleetView extends StatelessWidget {
                           isExpanded: true,
                           dropdownColor: AppTheme.surfaceCard,
                           decoration: const InputDecoration(labelText: 'Kategori'),
-                          items: const [
-                            DropdownMenuItem(value: 'CITY_CAR', child: Text('City Car')),
-                            DropdownMenuItem(value: 'MPV', child: Text('MPV')),
-                            DropdownMenuItem(value: 'SUV', child: Text('SUV')),
-                            DropdownMenuItem(value: 'MINIBUS', child: Text('Minibus')),
+                          items: [
+                            ...vehicleCategories.map(
+                              (category) => DropdownMenuItem<String>(
+                                value: category.code,
+                                child: Text(category.label),
+                              ),
+                            ),
                           ],
                           onChanged: (val) => setDlgState(() => category = val!),
                         ),

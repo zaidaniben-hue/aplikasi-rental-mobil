@@ -514,6 +514,24 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                                   }).toList(),
                                 ),
 
+                              if (state.currentRole != UserRole.frontDesk) ...[
+                                const SizedBox(height: 10),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: AppTheme.primaryLight,
+                                      side: BorderSide(color: AppTheme.primary.withValues(alpha: 0.4)),
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    icon: const Icon(Icons.tune_rounded, size: 15),
+                                    label: const Text('Atur Jadwal Servis', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                                    onPressed: () => _showScheduleEditorDialog(context, state, vehicle),
+                                  ),
+                                ),
+                              ],
+
                               // Quick Action: Complete service (Mechanic & Manager only)
                               if (health.overallHealth == HealthLevel.merah || vehicle.status == VehicleStatus.perawatan) ...[
                                 const SizedBox(height: 12),
@@ -530,9 +548,22 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                                       icon: const Icon(Icons.check_circle_outline_rounded, size: 16),
                                       label: const Text('Servis Telah Selesai (Kembalikan ke TERSEDIA)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                                       onPressed: () {
+                                        final now = DateTime.now();
+                                        final overdue = rules.where((r) {
+                                          final kmRemaining = r.intervalKm == null
+                                              ? null
+                                              : (r.lastServiceKm + r.intervalKm!) - vehicle.odometerCurrent;
+                                          final daysRemaining = r.intervalDays == null
+                                              ? null
+                                              : r.lastServiceDate.add(Duration(days: r.intervalDays!)).difference(now).inDays;
+                                          return (kmRemaining != null && kmRemaining <= 0) ||
+                                              (daysRemaining != null && daysRemaining <= 0);
+                                        }).map((r) => r.serviceType).toList();
                                         state.completeMaintenance(
                                           vehicleId: vehicle.id,
-                                          serviceType: rules.isNotEmpty ? rules.first.serviceType : 'Servis Berkala',
+                                          serviceTypes: overdue.isNotEmpty
+                                              ? overdue
+                                              : rules.map((r) => r.serviceType).toList(),
                                           completedOdometer: vehicle.odometerCurrent,
                                           workshopName: 'Bengkel Rekanan Resmi',
                                           cost: 750000,
@@ -540,7 +571,11 @@ class _MaintenanceViewState extends State<MaintenanceView> {
                                         ScaffoldMessenger.of(context).showSnackBar(
                                           SnackBar(
                                             backgroundColor: AppTheme.success,
-                                            content: Text('Unit ${vehicle.plateNumber} telah diservis dan kembali berstatus TERSEDIA!'),
+                                            content: Text(
+                                              vehicle.status == VehicleStatus.tersedia
+                                                  ? 'Unit ${vehicle.plateNumber} telah diservis dan kembali berstatus TERSEDIA!'
+                                                  : 'Servis dicatat, tetapi unit ${vehicle.plateNumber} masih memiliki item servis lain yang jatuh tempo.',
+                                            ),
                                           ),
                                         );
                                       },
@@ -631,88 +666,411 @@ class _MaintenanceViewState extends State<MaintenanceView> {
     return Expanded(child: cardContent);
   }
 
+  List<String> _overdueServiceTypes(AppState state, Vehicle? vehicle) {
+    if (vehicle == null) return const [];
+    final now = DateTime.now();
+    return state.maintenanceRules
+        .where((rule) {
+          if (rule.vehicleId != vehicle.id) return false;
+          final kmRemaining =
+              rule.intervalKm == null ? null : (rule.lastServiceKm + rule.intervalKm!) - vehicle.odometerCurrent;
+          final daysRemaining = rule.intervalDays == null
+              ? null
+              : rule.lastServiceDate.add(Duration(days: rule.intervalDays!)).difference(now).inDays;
+          return (kmRemaining != null && kmRemaining <= 0) ||
+              (daysRemaining != null && daysRemaining <= 0);
+        })
+        .map((rule) => rule.serviceType)
+        .toList();
+  }
+
   void _showLogbookEntryDialog(BuildContext context, AppState state) {
     Vehicle? selectedVehicle = state.vehicles.isNotEmpty ? state.vehicles.first : null;
-    final serviceTypeController = TextEditingController(text: 'Ganti Oli & Filter Mesin');
     final workshopController = TextEditingController(text: 'Bengkel Resmi Auto2000');
     final costController = TextEditingController(text: '850000');
     final odoController = TextEditingController(text: (selectedVehicle?.odometerCurrent ?? 0).toString());
+    final noteController = TextEditingController();
+
+    Set<String> rulesFor(Vehicle? vehicle) {
+      final rules = state.maintenanceRules.where((rule) => rule.vehicleId == vehicle?.id).toList();
+      final overdue = _overdueServiceTypes(state, vehicle).toSet();
+      if (overdue.isNotEmpty) return overdue;
+      return rules.map((rule) => rule.serviceType).toSet();
+    }
+
+    final selectedServices = rulesFor(selectedVehicle);
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setDlgState) => AlertDialog(
-          backgroundColor: AppTheme.surfaceCard,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: AppTheme.border)),
-          title: const Row(
-            children: [
-              Icon(Icons.build_circle_rounded, color: AppTheme.warning),
-              SizedBox(width: 10),
-              Text('Entri Catatan Servis Bengkel', style: TextStyle(color: AppTheme.textPrimary, fontSize: 16)),
-            ],
-          ),
-          content: Container(
-            constraints: const BoxConstraints(maxWidth: 480),
-            width: double.infinity,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  DropdownButtonFormField<Vehicle>(
-                    initialValue: selectedVehicle,
-                    isExpanded: true,
-                    dropdownColor: AppTheme.surfaceCard,
-                    decoration: const InputDecoration(labelText: 'Pilih Kendaraan'),
-                    items: state.vehicles
-                        .map((v) => DropdownMenuItem(
-                              value: v,
-                              child: Text(
-                                '${v.plateNumber} - ${v.brand} ${v.model}',
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ))
-                        .toList(),
-                    onChanged: (val) {
-                      setDlgState(() {
-                        selectedVehicle = val;
-                        odoController.text = (val?.odometerCurrent ?? 0).toString();
-                      });
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(controller: serviceTypeController, decoration: const InputDecoration(labelText: 'Jenis Pekerjaan / Servis')),
-                  const SizedBox(height: 10),
-                  TextField(controller: workshopController, decoration: const InputDecoration(labelText: 'Nama Bengkel / Mekanik')),
-                  const SizedBox(height: 10),
-                  TextField(controller: odoController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Odometer saat Servis (km)')),
-                  const SizedBox(height: 10),
-                  TextField(controller: costController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Total Biaya Perbaikan (Rp)')),
-                ],
+        builder: (context, setDlgState) {
+          final rules = state.maintenanceRules.where((rule) => rule.vehicleId == selectedVehicle?.id).toList();
+          return AlertDialog(
+            backgroundColor: AppTheme.surfaceCard,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: AppTheme.border)),
+            title: const Row(
+              children: [
+                Icon(Icons.build_circle_rounded, color: AppTheme.warning),
+                SizedBox(width: 10),
+                Text('Entri Catatan Servis Bengkel', style: TextStyle(color: AppTheme.textPrimary, fontSize: 16)),
+              ],
+            ),
+            content: Container(
+              constraints: const BoxConstraints(maxWidth: 480),
+              width: double.infinity,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    DropdownButtonFormField<Vehicle>(
+                      initialValue: selectedVehicle,
+                      isExpanded: true,
+                      dropdownColor: AppTheme.surfaceCard,
+                      decoration: const InputDecoration(labelText: 'Pilih Kendaraan'),
+                      items: state.vehicles
+                          .map((v) => DropdownMenuItem(
+                                value: v,
+                                child: Text(
+                                  '${v.plateNumber} - ${v.brand} ${v.model}',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ))
+                          .toList(),
+                      onChanged: (val) {
+                        setDlgState(() {
+                          selectedVehicle = val;
+                          odoController.text = (val?.odometerCurrent ?? 0).toString();
+                          selectedServices
+                            ..clear()
+                            ..addAll(rulesFor(val));
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Item servis yang dikerjakan',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                    ),
+                    const SizedBox(height: 6),
+                    if (rules.isEmpty)
+                      const Text(
+                        'Belum ada jadwal untuk unit ini. Tambahkan lewat "Atur Jadwal Servis".',
+                        style: TextStyle(fontSize: 11, color: AppTheme.textDim),
+                      )
+                    else
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: rules.map((rule) {
+                          final selected = selectedServices.contains(rule.serviceType);
+                          return FilterChip(
+                            selected: selected,
+                            label: Text(rule.serviceType, style: const TextStyle(fontSize: 11)),
+                            onSelected: (value) {
+                              setDlgState(() {
+                                if (value) {
+                                  selectedServices.add(rule.serviceType);
+                                } else {
+                                  selectedServices.remove(rule.serviceType);
+                                }
+                              });
+                            },
+                            selectedColor: AppTheme.warning.withValues(alpha: 0.25),
+                            checkmarkColor: AppTheme.warning,
+                          );
+                        }).toList(),
+                      ),
+                    const SizedBox(height: 12),
+                    TextField(controller: workshopController, decoration: const InputDecoration(labelText: 'Nama Bengkel / Mekanik')),
+                    const SizedBox(height: 10),
+                    TextField(controller: odoController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Odometer saat Servis (km)')),
+                    const SizedBox(height: 10),
+                    TextField(controller: costController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Total Biaya Perbaikan (Rp)')),
+                    const SizedBox(height: 10),
+                    TextField(controller: noteController, decoration: const InputDecoration(labelText: 'Catatan tambahan (opsional)')),
+                  ],
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal', style: TextStyle(color: AppTheme.textMuted))),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.warning, foregroundColor: Colors.black),
-              onPressed: () {
-                if (selectedVehicle == null) return;
-                state.completeMaintenance(
-                  vehicleId: selectedVehicle!.id,
-                  serviceType: serviceTypeController.text.trim(),
-                  completedOdometer: int.tryParse(odoController.text) ?? selectedVehicle!.odometerCurrent,
-                  workshopName: workshopController.text.trim(),
-                  cost: double.tryParse(costController.text) ?? 0.0,
-                );
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(backgroundColor: AppTheme.success, content: Text('Riwayat servis berhasil dicatat. Status unit kembali TERSEDIA.')),
-                );
-              },
-              child: const Text('Simpan & Selesaikan Servis', style: TextStyle(fontWeight: FontWeight.bold)),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal', style: TextStyle(color: AppTheme.textMuted))),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.warning, foregroundColor: Colors.black),
+                onPressed: () {
+                  if (selectedVehicle == null) return;
+                  if (selectedServices.isEmpty) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        backgroundColor: AppTheme.danger,
+                        content: Text('Pilih minimal satu item servis yang dikerjakan.'),
+                      ),
+                    );
+                    return;
+                  }
+                  state.completeMaintenance(
+                    vehicleId: selectedVehicle!.id,
+                    serviceTypes: selectedServices.toList(),
+                    completedOdometer: int.tryParse(odoController.text) ?? selectedVehicle!.odometerCurrent,
+                    workshopName: workshopController.text.trim(),
+                    cost: double.tryParse(costController.text) ?? 0.0,
+                  );
+                  Navigator.pop(ctx);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      backgroundColor: selectedVehicle!.status == VehicleStatus.tersedia
+                          ? AppTheme.success
+                          : AppTheme.warning,
+                      content: Text(
+                        selectedVehicle!.status == VehicleStatus.tersedia
+                            ? 'Riwayat servis berhasil dicatat. Status unit kembali TERSEDIA.'
+                            : 'Riwayat servis dicatat. Unit masih terkunci karena ada item servis lain yang jatuh tempo.',
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('Simpan & Selesaikan Servis', style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _showScheduleEditorDialog(BuildContext context, AppState state, Vehicle vehicle) {
+    final nameController = TextEditingController();
+    final kmController = TextEditingController();
+    final daysController = TextEditingController();
+    final lastKmController = TextEditingController(text: vehicle.odometerCurrent.toString());
+    DateTime lastDate = DateTime.now();
+    String? editingRuleId;
+
+    void resetForm() {
+      editingRuleId = null;
+      nameController.clear();
+      kmController.clear();
+      daysController.clear();
+      lastKmController.text = vehicle.odometerCurrent.toString();
+      lastDate = DateTime.now();
+    }
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDlgState) {
+          final rules = state.maintenanceRules.where((rule) => rule.vehicleId == vehicle.id).toList();
+          return AlertDialog(
+            backgroundColor: AppTheme.surfaceCard,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: AppTheme.border)),
+            title: Row(
+              children: [
+                const Icon(Icons.tune_rounded, color: AppTheme.primaryLight),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Jadwal Servis • ${vehicle.plateNumber}',
+                    style: const TextStyle(color: AppTheme.textPrimary, fontSize: 16),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
+            content: Container(
+              constraints: const BoxConstraints(maxWidth: 500),
+              width: double.infinity,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (rules.isEmpty)
+                      const Text(
+                        'Belum ada item servis. Tambahkan item pertama di bawah.',
+                        style: TextStyle(fontSize: 12, color: AppTheme.textDim),
+                      )
+                    else
+                      ...rules.map((rule) {
+                        final kmText = rule.intervalKm != null
+                            ? '${NumberFormat('#,###').format(rule.intervalKm)} km'
+                            : null;
+                        final daysText = rule.intervalDays != null ? '${rule.intervalDays} hari' : null;
+                        final intervalText = [kmText, daysText].whereType<String>().join(' / ');
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: AppTheme.surfaceInput,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: AppTheme.border),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      rule.serviceType,
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                                    ),
+                                    Text(
+                                      'Tiap $intervalText • Terakhir ${NumberFormat('#,###').format(rule.lastServiceKm)} km',
+                                      style: const TextStyle(fontSize: 10, color: AppTheme.textMuted),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Ubah',
+                                visualDensity: VisualDensity.compact,
+                                icon: const Icon(Icons.edit_rounded, size: 16, color: AppTheme.textMuted),
+                                onPressed: () {
+                                  setDlgState(() {
+                                    editingRuleId = rule.id;
+                                    nameController.text = rule.serviceType;
+                                    kmController.text = rule.intervalKm?.toString() ?? '';
+                                    daysController.text = rule.intervalDays?.toString() ?? '';
+                                    lastKmController.text = rule.lastServiceKm.toString();
+                                    lastDate = rule.lastServiceDate;
+                                  });
+                                },
+                              ),
+                              IconButton(
+                                tooltip: 'Hapus',
+                                visualDensity: VisualDensity.compact,
+                                icon: const Icon(Icons.delete_outline_rounded, size: 16, color: AppTheme.danger),
+                                onPressed: () {
+                                  state.deleteMaintenanceRule(rule.id);
+                                  setDlgState(() {});
+                                },
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                    const Divider(height: 22),
+                    Text(
+                      editingRuleId == null ? 'Tambah Item Servis' : 'Ubah Item Servis',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(controller: nameController, decoration: const InputDecoration(labelText: 'Nama Item / Jenis Servis')),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: kmController,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: 'Interval (km)', hintText: 'mis. 10000'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            controller: daysController,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: 'Interval (hari)', hintText: 'mis. 365'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: lastKmController,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: 'Odometer servis terakhir (km)'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
+                              alignment: Alignment.centerLeft,
+                            ),
+                            icon: const Icon(Icons.calendar_today_rounded, size: 15, color: AppTheme.textMuted),
+                            label: Text(
+                              DateFormat('dd MMM yyyy').format(lastDate),
+                              style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                            ),
+                            onPressed: () async {
+                              final picked = await showDatePicker(
+                                context: context,
+                                initialDate: lastDate,
+                                firstDate: DateTime(2000),
+                                lastDate: DateTime.now().add(const Duration(days: 366)),
+                              );
+                              if (picked != null) {
+                                setDlgState(() => lastDate = picked);
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Isi minimal salah satu interval. Item opsional seperti Timing Belt bisa dihapus per unit.',
+                      style: TextStyle(fontSize: 10, color: AppTheme.textDim),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Selesai', style: TextStyle(color: AppTheme.textMuted))),
+              if (editingRuleId != null)
+                TextButton(
+                  onPressed: () => setDlgState(resetForm),
+                  child: const Text('Batal Ubah', style: TextStyle(color: AppTheme.textMuted)),
+                ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, foregroundColor: Colors.white),
+                onPressed: () {
+                  final name = nameController.text.trim();
+                  final intervalKm = int.tryParse(kmController.text.trim());
+                  final intervalDays = int.tryParse(daysController.text.trim());
+                  final lastKm = int.tryParse(lastKmController.text.trim()) ?? vehicle.odometerCurrent;
+
+                  final error = editingRuleId == null
+                      ? state.addMaintenanceRule(
+                          vehicleId: vehicle.id,
+                          serviceType: name,
+                          intervalKm: intervalKm,
+                          intervalDays: intervalDays,
+                          lastServiceKm: lastKm,
+                          lastServiceDate: lastDate,
+                        )
+                      : state.saveMaintenanceRule(
+                          MaintenanceRule(
+                            id: editingRuleId!,
+                            vehicleId: vehicle.id,
+                            serviceType: name,
+                            intervalKm: intervalKm,
+                            intervalDays: intervalDays,
+                            lastServiceKm: lastKm,
+                            lastServiceDate: lastDate,
+                          ),
+                        );
+
+                  if (error != null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(backgroundColor: AppTheme.danger, content: Text(error)),
+                    );
+                    return;
+                  }
+                  setDlgState(resetForm);
+                },
+                child: Text(editingRuleId == null ? 'Tambah Item' : 'Simpan Perubahan', style: const TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

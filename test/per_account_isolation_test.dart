@@ -108,6 +108,26 @@ class _MultiAccountFakeSupabase extends SupabaseService {
       list.add(vehicle);
     }
   }
+
+  final Map<String, List<MaintenanceRule>> remoteRulesByUid = {};
+
+  @override
+  Future<void> upsertMaintenanceRules(List<MaintenanceRule> rules) async {
+    final uid = session?.user.id;
+    if (uid == null) return;
+    final stored = remoteRulesByUid.putIfAbsent(uid, () => []);
+    for (final rule in rules) {
+      stored.removeWhere((existing) => existing.id == rule.id);
+      stored.add(rule);
+    }
+  }
+
+  @override
+  Future<void> deleteMaintenanceRules(List<String> ruleIds) async {
+    final uid = session?.user.id;
+    if (uid == null) return;
+    remoteRulesByUid[uid]?.removeWhere((rule) => ruleIds.contains(rule.id));
+  }
 }
 
 void main() {

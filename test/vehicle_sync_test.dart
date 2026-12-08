@@ -79,10 +79,15 @@ void main() {
       isNull,
     );
     expect(state.vehicles.any((v) => v.id == 'ok-1'), isTrue);
-    expect(state.pendingSyncCount, before + 1);
+    // One operation for the unit, one for its default service schedule.
+    expect(state.pendingSyncCount, before + 2);
     expect(
       state.pendingSyncQueue.where((op) => op.type == SyncOperationType.upsertVehicle).length,
       before + 1,
+    );
+    expect(
+      state.pendingSyncQueue.where((op) => op.type == SyncOperationType.upsertMaintenanceRule).length,
+      1,
     );
 
     // Let the fire-and-forget persist/flush from addVehicle settle before the

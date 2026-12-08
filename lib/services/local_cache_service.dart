@@ -16,6 +16,8 @@ enum SyncOperationType {
   completeMaintenance('complete_maintenance', 'Penyelesaian Servis'),
   upsertVehicle('upsert_vehicle', 'Simpan Unit Armada'),
   upsertCustomer('upsert_customer', 'Simpan Data Pelanggan'),
+  upsertMaintenanceRule('upsert_maintenance_rule', 'Simpan Jadwal Servis'),
+  deleteMaintenanceRule('delete_maintenance_rule', 'Hapus Jadwal Servis'),
   anonymizeCustomerPii('anonymize_customer_pii', 'Anonimisasi PII Retensi');
 
   final String code;

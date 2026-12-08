@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import '../models/models.dart';
 import '../services/connectivity_service.dart';
 import '../services/local_cache_service.dart';
+import '../services/maintenance_schedule.dart';
 import '../services/mock_data.dart';
 import '../services/privacy_security_service.dart';
 import '../services/rental_pricing.dart';
@@ -818,6 +819,14 @@ class AppState extends ChangeNotifier {
       _lastSyncTime = snapshot.lastSyncedAt;
       _isLoadedFromCache = true;
 
+      // Backfill schedules for real (Google) accounts only. The demo baseline
+      // already ships its own rules and should not seed extra schedules.
+      // Do not queue here: the server may already have newer rules, so the
+      // authoritative backfill happens after a successful fetch instead.
+      if (_isGoogleAuthenticated) {
+        ensureMaintenanceSchedules(queueSync: false);
+      }
+
       _selectedVehicle = _vehicles.isEmpty
           ? null
           : _vehicles.firstWhere(
@@ -890,6 +899,18 @@ class AppState extends ChangeNotifier {
       final vehicleId = payload is Map ? payload['id']?.toString() : null;
       if (vehicleId != null) {
         _vehicles.removeWhere((v) => v.id == vehicleId);
+        // The unit's default schedule is queued as its own operation, so drop
+        // those local rules and their still-pending upsert too.
+        _maintenanceRules.removeWhere((r) => r.vehicleId == vehicleId);
+        final orphanedRuleOps = _syncEngine.queue.where((op) {
+          if (op.type != SyncOperationType.upsertMaintenanceRule) return false;
+          final rules = op.payload['rules'];
+          if (rules is! List || rules.isEmpty) return false;
+          return rules.every((row) => row is Map && row['vehicle_id']?.toString() == vehicleId);
+        }).toList();
+        for (final ruleOp in orphanedRuleOps) {
+          await _syncEngine.remove(ruleOp.id);
+        }
       }
     } else if (operation.type == SyncOperationType.upsertCustomer) {
       final payload = operation.payload['customer'];
@@ -933,10 +954,10 @@ class AppState extends ChangeNotifier {
 
         case SyncOperationType.completeMaintenance:
           final vehicleId = op.payload['vehicle_id'].toString();
-          final serviceType = op.payload['service_type'].toString();
-          final odometer = (op.payload['odometer'] as num).toInt();
-          final workshopName = op.payload['workshop_name'].toString();
-          final cost = (op.payload['cost'] as num).toDouble();
+          final serviceTypes = _serviceTypesFromPayload(op.payload);
+          final odometer = (op.payload['odometer'] as num?)?.toInt() ?? 0;
+          final workshopName = op.payload['workshop_name']?.toString() ?? '';
+          final cost = (op.payload['cost'] as num?)?.toDouble() ?? 0;
           final ruleId = op.payload['rule_id']?.toString();
           final logId = op.payload['log_id'].toString();
           final completedDate = DateTime.tryParse(op.payload['completed_date']?.toString() ?? '') ?? DateTime.now();
@@ -945,20 +966,29 @@ class AppState extends ChangeNotifier {
           if (!okVehicle) {
             return const SyncFailure('Gagal memperbarui status kendaraan.');
           }
-          final okRule = await _supabase.updateMaintenanceRule(
-            vehicleId: vehicleId,
-            serviceType: serviceType,
-            lastServiceKm: odometer,
-            lastServiceDate: completedDate,
-          );
-          if (!okRule) {
-            return const SyncFailure('Gagal memperbarui aturan perawatan kendaraan.');
+
+          final updatedRules = _rulesFromPayload(op.payload);
+          if (updatedRules.isNotEmpty) {
+            // Upsert instead of update so a rule that has never reached the
+            // server (offline first run) is still persisted correctly.
+            await _supabase.upsertMaintenanceRules(updatedRules);
+          } else {
+            // Backward compatibility for operations queued before schedules
+            // carried their full rule payload.
+            for (final serviceType in serviceTypes) {
+              await _supabase.updateMaintenanceRule(
+                vehicleId: vehicleId,
+                serviceType: serviceType,
+                lastServiceKm: odometer,
+                lastServiceDate: completedDate,
+              );
+            }
           }
           final okLog = await _supabase.logMaintenance(
             id: logId,
             vehicleId: vehicleId,
             ruleId: ruleId,
-            serviceType: serviceType,
+            serviceType: serviceTypes.join(', '),
             workshopName: workshopName,
             odometerAtService: odometer,
             totalCost: cost,
@@ -975,6 +1005,26 @@ class AppState extends ChangeNotifier {
           await _supabase.upsertCustomer(customer);
           return null;
 
+        case SyncOperationType.upsertMaintenanceRule:
+          final rules = _rulesFromPayload(op.payload);
+          if (rules.isEmpty) {
+            return const SyncFailure('Payload jadwal servis kosong dan tidak dapat diproses ulang.', permanent: true);
+          }
+          await _supabase.upsertMaintenanceRules(rules);
+          return null;
+
+        case SyncOperationType.deleteMaintenanceRule:
+          final ruleIds = (op.payload['rule_ids'] as List?)
+                  ?.map((value) => value.toString())
+                  .where((value) => value.isNotEmpty)
+                  .toList() ??
+              const <String>[];
+          if (ruleIds.isEmpty) {
+            return const SyncFailure('Payload hapus jadwal servis kosong dan tidak dapat diproses ulang.', permanent: true);
+          }
+          await _supabase.deleteMaintenanceRules(ruleIds);
+          return null;
+
         case SyncOperationType.anonymizeCustomerPii:
           final customerId = op.payload['customer_id'].toString();
           final ok = await _supabase.anonymizeCustomerPii(customerId);
@@ -984,6 +1034,29 @@ class AppState extends ChangeNotifier {
       debugPrint('Sync operation ${op.type.code} failed: $e');
       return _syncFailureFrom(e);
     }
+  }
+
+  /// Reads an optional `rules` list from a sync payload.
+  List<MaintenanceRule> _rulesFromPayload(Map<String, dynamic> payload) {
+    final raw = payload['rules'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((row) => MaintenanceRule.fromJson(Map<String, dynamic>.from(row)))
+        .where((rule) => rule.id.isNotEmpty && rule.vehicleId.isNotEmpty)
+        .toList();
+  }
+
+  /// Reads the service names from a completion payload, supporting both the
+  /// current `service_types` list and the legacy single `service_type` value.
+  List<String> _serviceTypesFromPayload(Map<String, dynamic> payload) {
+    final raw = payload['service_types'];
+    if (raw is List) {
+      final names = raw.map((value) => value.toString().trim()).where((value) => value.isNotEmpty).toList();
+      if (names.isNotEmpty) return names;
+    }
+    final legacy = payload['service_type']?.toString().trim() ?? '';
+    return legacy.isEmpty ? const [] : [legacy];
   }
 
   /// Converts a thrown write error into a user-facing [SyncFailure], flagging
@@ -1288,6 +1361,13 @@ class AppState extends ChangeNotifier {
         _inspections.addAll(remoteInspections);
       }
 
+      // Owners who created units before scheduled maintenance existed have
+      // vehicles but no rules. Backfill them once the server data is trusted.
+      // Demo/local accounts keep their curated seed and never queue this.
+      if (_isGoogleAuthenticated && remoteVehicles != null && remoteRules != null) {
+        ensureMaintenanceSchedules();
+      }
+
       if (_vehicles.isNotEmpty) {
         _selectedVehicle = _vehicles.firstWhere(
           (v) => v.id == _selectedVehicle?.id,
@@ -1508,6 +1588,10 @@ class AppState extends ChangeNotifier {
     // Update Rental
     rental.rentalStatus = 'ACTIVE';
 
+    // A higher handover odometer can already cross a service threshold, so
+    // refresh health before the next screen reads it.
+    evaluateAllMaintenance();
+
     notifyListeners();
 
     // Persist locally first & queue the authoritative check-out RPC.
@@ -1679,6 +1763,137 @@ class AppState extends ChangeNotifier {
     );
   }
 
+  /// Creates a default schedule for every vehicle that currently has none.
+  ///
+  /// Only vehicles with zero rules are touched, so deleting an optional item
+  /// (for example Timing Belt on a chain-driven engine) is never undone. Rule
+  /// ids are deterministic, which makes repeated runs idempotent.
+  void ensureMaintenanceSchedules({bool queueSync = true}) {
+    final generated = <MaintenanceRule>[];
+    for (final vehicle in _vehicles) {
+      final hasRules = _maintenanceRules.any((rule) => rule.vehicleId == vehicle.id);
+      if (hasRules) continue;
+      generated.addAll(MaintenanceSchedule.buildRules(vehicle));
+    }
+    if (generated.isEmpty) return;
+
+    _maintenanceRules.addAll(generated);
+    if (queueSync) {
+      _queueMaintenanceRules(generated);
+    }
+  }
+
+  /// Adds a manually configured service item for one vehicle.
+  ///
+  /// Returns a user-facing error message when the input is invalid or the item
+  /// already exists, so the editor can reject it before queueing a sync.
+  String? addMaintenanceRule({
+    required String vehicleId,
+    required String serviceType,
+    int? intervalKm,
+    int? intervalDays,
+    int? lastServiceKm,
+    DateTime? lastServiceDate,
+  }) {
+    final vehicle = _vehicles.where((v) => v.id == vehicleId).firstOrNull;
+    if (vehicle == null) return 'Kendaraan tidak ditemukan.';
+
+    final name = serviceType.trim();
+    if (name.isEmpty) return 'Nama item servis wajib diisi.';
+    if ((intervalKm == null || intervalKm <= 0) && (intervalDays == null || intervalDays <= 0)) {
+      return 'Isi minimal satu interval: kilometer atau hari.';
+    }
+    if (_maintenanceRules.any(
+      (rule) => rule.vehicleId == vehicleId && rule.serviceType.toLowerCase() == name.toLowerCase(),
+    )) {
+      return 'Item servis "$name" sudah ada untuk unit ini.';
+    }
+
+    final rule = MaintenanceRule(
+      id: const Uuid().v4(),
+      vehicleId: vehicleId,
+      serviceType: name,
+      intervalKm: intervalKm != null && intervalKm > 0 ? intervalKm : null,
+      intervalDays: intervalDays != null && intervalDays > 0 ? intervalDays : null,
+      lastServiceKm: lastServiceKm ?? vehicle.odometerCurrent,
+      lastServiceDate: lastServiceDate ?? DateTime.now(),
+    );
+    _maintenanceRules.add(rule);
+    evaluateAllMaintenance();
+    _queueMaintenanceRules([rule]);
+    return null;
+  }
+
+  /// Replaces an existing service item (or inserts it if it was deleted).
+  String? saveMaintenanceRule(MaintenanceRule rule) {
+    final name = rule.serviceType.trim();
+    if (name.isEmpty) return 'Nama item servis wajib diisi.';
+    if ((rule.intervalKm == null || rule.intervalKm! <= 0) &&
+        (rule.intervalDays == null || rule.intervalDays! <= 0)) {
+      return 'Isi minimal satu interval: kilometer atau hari.';
+    }
+    final duplicate = _maintenanceRules.any(
+      (existing) =>
+          existing.id != rule.id &&
+          existing.vehicleId == rule.vehicleId &&
+          existing.serviceType.toLowerCase() == name.toLowerCase(),
+    );
+    if (duplicate) return 'Item servis "$name" sudah ada untuk unit ini.';
+
+    final normalized = MaintenanceRule(
+      id: rule.id,
+      vehicleId: rule.vehicleId,
+      serviceType: name,
+      intervalKm: rule.intervalKm,
+      intervalDays: rule.intervalDays,
+      lastServiceKm: rule.lastServiceKm,
+      lastServiceDate: rule.lastServiceDate,
+    );
+    final index = _maintenanceRules.indexWhere((existing) => existing.id == rule.id);
+    if (index >= 0) {
+      _maintenanceRules[index] = normalized;
+    } else {
+      _maintenanceRules.add(normalized);
+    }
+    evaluateAllMaintenance();
+    _queueMaintenanceRules([normalized]);
+    return null;
+  }
+
+  /// Removes one service item from a vehicle.
+  void deleteMaintenanceRule(String ruleId) {
+    final removed = _maintenanceRules.where((rule) => rule.id == ruleId).firstOrNull;
+    if (removed == null) return;
+
+    _maintenanceRules.removeWhere((rule) => rule.id == ruleId);
+    evaluateAllMaintenance();
+
+    unawaited(_enqueueAndAttemptSync(
+      SyncOperation(
+        id: const Uuid().v4(),
+        type: SyncOperationType.deleteMaintenanceRule,
+        payload: {
+          'rule_ids': [ruleId],
+        },
+        createdAt: DateTime.now(),
+      ),
+    ));
+  }
+
+  void _queueMaintenanceRules(List<MaintenanceRule> rules) {
+    if (rules.isEmpty) return;
+    unawaited(_enqueueAndAttemptSync(
+      SyncOperation(
+        id: const Uuid().v4(),
+        type: SyncOperationType.upsertMaintenanceRule,
+        payload: {
+          'rules': rules.map((rule) => rule.toJson()).toList(),
+        },
+        createdAt: DateTime.now(),
+      ),
+    ));
+  }
+
   void evaluateAllMaintenance() {
     _healthCache.clear();
     final now = DateTime.now();
@@ -1732,6 +1947,19 @@ class AppState extends ChangeNotifier {
       // Auto lock unit if RED and currently TERSEDIA
       if (overall == HealthLevel.merah && v.status == VehicleStatus.tersedia) {
         v.status = VehicleStatus.perawatan;
+        // Persist the lock, otherwise the next Supabase sync would replace the
+        // local status with the server's stale TERSEDIA row and unlock the car.
+        // Demo/local accounts have no owner row to update.
+        if (_isGoogleAuthenticated) {
+          unawaited(_enqueueAndAttemptSync(
+            SyncOperation(
+              id: const Uuid().v4(),
+              type: SyncOperationType.upsertVehicle,
+              payload: {'vehicle': v.toJson()},
+              createdAt: DateTime.now(),
+            ),
+          ));
+        }
       }
 
       _healthCache[v.id] = VehicleHealth(
@@ -1746,35 +1974,55 @@ class AppState extends ChangeNotifier {
   // Complete Maintenance and Auto-Restore to TERSEDIA
   void completeMaintenance({
     required String vehicleId,
-    required String serviceType,
+    required List<String> serviceTypes,
     required int completedOdometer,
     required String workshopName,
     required double cost,
   }) {
     final vehicle = _vehicles.where((v) => v.id == vehicleId).firstOrNull;
     if (vehicle == null) return;
+
+    // Legacy vehicles may not have a schedule yet; give them one before the
+    // service is recorded so the countdown restarts instead of staying empty.
+    // Only real accounts queue the generated rules; demo rules stay local.
+    ensureMaintenanceSchedules(queueSync: _isGoogleAuthenticated);
+
+    var selected = serviceTypes
+        .map((value) => value.trim())
+        .where((value) => value.isNotEmpty)
+        .toSet();
+    if (selected.isEmpty) {
+      selected = _maintenanceRules
+          .where((rule) => rule.vehicleId == vehicleId)
+          .map((rule) => rule.serviceType)
+          .toSet();
+    }
+    if (selected.isEmpty) return;
+
     vehicle.odometerCurrent = completedOdometer;
     vehicle.status = VehicleStatus.tersedia;
 
-    // Update rule if matched
-    final matchingRule = _maintenanceRules.where((r) => r.vehicleId == vehicleId && r.serviceType == serviceType).firstOrNull;
-    if (matchingRule != null) {
-      final idx = _maintenanceRules.indexOf(matchingRule);
-      _maintenanceRules[idx] = MaintenanceRule(
-        id: matchingRule.id,
+    final completedDate = DateTime.now();
+    final updatedRules = <MaintenanceRule>[];
+    for (var index = 0; index < _maintenanceRules.length; index++) {
+      final rule = _maintenanceRules[index];
+      if (rule.vehicleId != vehicleId || !selected.contains(rule.serviceType)) continue;
+      final updated = MaintenanceRule(
+        id: rule.id,
         vehicleId: vehicleId,
-        serviceType: serviceType,
-        intervalKm: matchingRule.intervalKm,
-        intervalDays: matchingRule.intervalDays,
+        serviceType: rule.serviceType,
+        intervalKm: rule.intervalKm,
+        intervalDays: rule.intervalDays,
         lastServiceKm: completedOdometer,
-        lastServiceDate: DateTime.now(),
+        lastServiceDate: completedDate,
       );
+      _maintenanceRules[index] = updated;
+      updatedRules.add(updated);
     }
 
     evaluateAllMaintenance();
     notifyListeners();
 
-    final completedDate = DateTime.now();
     // Persist locally first & queue for sync (offline-first mechanic workshop update)
     unawaited(_enqueueAndAttemptSync(
       SyncOperation(
@@ -1783,8 +2031,11 @@ class AppState extends ChangeNotifier {
         payload: {
           'log_id': const Uuid().v4(),
           'vehicle_id': vehicleId,
-          'rule_id': matchingRule?.id,
-          'service_type': serviceType,
+          'rule_id': updatedRules.isNotEmpty ? updatedRules.first.id : null,
+          'service_types': selected.toList(),
+          // Kept for older queued operations / log display compatibility.
+          'service_type': selected.join(', '),
+          if (updatedRules.isNotEmpty) 'rules': updatedRules.map((rule) => rule.toJson()).toList(),
           'workshop_name': workshopName,
           'odometer': completedOdometer,
           'cost': cost,
@@ -1814,6 +2065,13 @@ class AppState extends ChangeNotifier {
     }
 
     _vehicles.add(v);
+
+    // Give every new unit a real service schedule immediately. The vehicle and
+    // its default schedule are queued as separate operations so a rejected
+    // schedule cannot dead-letter the unit itself.
+    final defaultRules = MaintenanceSchedule.buildRules(v);
+    _maintenanceRules.addAll(defaultRules);
+
     evaluateAllMaintenance();
     notifyListeners();
 
@@ -1825,6 +2083,7 @@ class AppState extends ChangeNotifier {
         createdAt: DateTime.now(),
       ),
     ));
+    _queueMaintenanceRules(defaultRules);
     return null;
   }
 

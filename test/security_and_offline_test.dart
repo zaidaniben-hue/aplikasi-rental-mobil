@@ -123,13 +123,24 @@ class _FakeSupabaseService extends SupabaseService {
   }
 
   @override
-  Future<bool> updateMaintenanceRule({
+  Future<void> updateMaintenanceRule({
     required String vehicleId,
     required String serviceType,
     required int lastServiceKm,
     required DateTime lastServiceDate,
-  }) async =>
-      connected;
+  }) async {
+    if (!connected) throw Exception('offline');
+  }
+
+  @override
+  Future<void> upsertMaintenanceRules(List<MaintenanceRule> rules) async {
+    if (!connected) throw Exception('offline');
+  }
+
+  @override
+  Future<void> deleteMaintenanceRules(List<String> ruleIds) async {
+    if (!connected) throw Exception('offline');
+  }
 
   @override
   Future<bool> logMaintenance({
@@ -273,7 +284,7 @@ void main() {
       final maintVehicle = offlineState.vehicles.firstWhere((v) => v.id != availableVehicle.id);
       offlineState.completeMaintenance(
         vehicleId: maintVehicle.id,
-        serviceType: 'Ganti Oli Mesin',
+        serviceTypes: const ['Ganti Oli Mesin Diesel'],
         completedOdometer: maintVehicle.odometerCurrent + 250,
         workshopName: 'Garasi Internal RentDesk',
         cost: 425000,

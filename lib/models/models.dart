@@ -102,7 +102,7 @@ class Vehicle {
   final int yearMade;
   final String transmission; // 'MANUAL' | 'OTOMATIS'
   final String fuelType; // 'BENSIN' | 'DIESEL' | 'HYBRID' | 'LISTRIK'
-  final String category; // 'CITY_CAR' | 'MPV' | 'SUV' | 'MINIBUS'
+  final String category; // 'CITY_CAR' | 'MPV' | 'SUV' | 'SEDAN' | 'SPORT' | 'MINIBUS'
   int odometerCurrent;
   VehicleStatus status;
   final double dailyRate;
