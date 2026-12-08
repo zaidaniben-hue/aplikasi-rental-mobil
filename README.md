@@ -25,6 +25,37 @@ Without those defines the app starts in offline/demo mode (`isConnected == false
 The anon key is safe to ship to clients; the service-role key must **never** be
 given to the app or committed.
 
+## Deploy (Vercel)
+
+The site is a static Flutter web bundle; Vercel's build image has no Flutter
+SDK, so `scripts/vercel-build.sh` installs a pinned Flutter (override with the
+`FLUTTER_VERSION` env var) and runs `flutter build web --release` with the
+credentials from Vercel's project env vars.
+
+1. Push the repo to GitHub.
+2. Vercel → **New Project** → import the repo → Framework Preset **Other**
+   (the presets are detected from `vercel.json`; no framework is used).
+3. Project → Settings → Environment Variables, for Production, Preview and
+   Development:
+   - `SUPABASE_URL=https://<project-ref>.supabase.co`
+   - `SUPABASE_ANON_KEY=<publishable/anon key>`
+4. Deploy.
+5. Supabase → Authentication → URL Configuration: set Site URL to
+   `https://<your-app>.vercel.app` and add the same value to Additional
+   Redirect URLs. Google sign-in returns to `Uri.base.origin`, so without this
+   step the OAuth callback is rejected.
+
+Locally you can dry-run the same build:
+
+```bash
+SUPABASE_URL=... SUPABASE_ANON_KEY=... bash scripts/vercel-build.sh
+```
+
+`vercel.json` serves `index.html`, `flutter_bootstrap.js` and
+`flutter_service_worker.js` with `Cache-Control: no-cache` so a new deploy is
+picked up immediately, caches immutable assets for a year, and falls back to
+`/index.html` for unknown paths.
+
 ## Backend setup
 
 Apply migrations in filename order (the consolidation migration must run last):
