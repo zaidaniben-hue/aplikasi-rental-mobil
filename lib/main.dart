@@ -15,6 +15,10 @@ import 'views/inspection_log_view.dart';
 import 'views/ai_analytics_view.dart';
 import 'widgets/quick_action_dialogs.dart';
 import 'widgets/sync_and_privacy_dialog.dart';
+import 'shell/intents.dart';
+import 'shell/nav_item.dart';
+import 'shell/offline_banner.dart';
+import 'shell/role_switcher.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -238,7 +242,7 @@ class MainShell extends StatelessWidget {
               child: Column(
                 children: [
                   if (!state.isOnline || state.pendingSyncCount > 0)
-                    _buildOfflineBanner(context, state),
+                    OfflineBanner(state: state),
                   Expanded(
                     child: IndexedStack(
                       index: safeIndex,
@@ -303,7 +307,7 @@ class MainShell extends StatelessWidget {
                     child: Column(
                       children: [
                         if (!state.isOnline || state.pendingSyncCount > 0)
-                          _buildOfflineBanner(context, state),
+                          OfflineBanner(state: state),
                         Expanded(
                           child: IndexedStack(
                             index: safeIndex,
@@ -488,7 +492,7 @@ class MainShell extends StatelessWidget {
             const SizedBox(height: 8),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: _buildRoleSwitcher(state),
+              child: RoleSwitcher(state: state),
             ),
             const SizedBox(height: 8),
             Expanded(
@@ -699,7 +703,7 @@ class MainShell extends StatelessWidget {
           // Active Role Switcher for Current Account (Kasir / Mekanik / Manajer)
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-            child: _buildRoleSwitcher(state),
+            child: RoleSwitcher(state: state),
           ),
 
           // Navigation Links
@@ -944,155 +948,7 @@ class MainShell extends StatelessWidget {
     );
   }
 
-  Widget _buildRoleSwitcher(AppState state) {
-    Widget roleChip(UserRole role, String label, IconData icon) {
-      final isSelected = state.currentRole == role;
-      return Expanded(
-        child: InkWell(
-          onTap: () => state.switchActiveRole(role),
-          borderRadius: BorderRadius.circular(8),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-            decoration: BoxDecoration(
-              color: isSelected ? AppTheme.primary : Colors.transparent,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  icon,
-                  size: 14,
-                  color: isSelected ? Colors.white : AppTheme.textMuted,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                    color: isSelected ? Colors.white : AppTheme.textMuted,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
 
-    return Container(
-      padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceCard,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppTheme.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Padding(
-            padding: EdgeInsets.only(left: 4, bottom: 4),
-            child: Text(
-              'MODE TAMPILAN:',
-              style: TextStyle(
-                color: AppTheme.textMuted,
-                fontSize: 9,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 0.5,
-              ),
-            ),
-          ),
-          Row(
-            children: [
-              roleChip(UserRole.frontDesk, 'Kasir', Icons.badge_outlined),
-              const SizedBox(width: 4),
-              roleChip(UserRole.mechanic, 'Mekanik', Icons.handyman_rounded),
-              const SizedBox(width: 4),
-              roleChip(UserRole.manager, 'Manajer', Icons.shield_outlined),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
 
-  Widget _buildOfflineBanner(BuildContext context, AppState state) {
-    final isOffline = !state.isOnline;
-    final pending = state.pendingSyncCount;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-      decoration: BoxDecoration(
-        color: AppTheme.warning.withValues(alpha: 0.14),
-        border: Border(bottom: BorderSide(color: AppTheme.warning.withValues(alpha: 0.35))),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            isOffline ? Icons.cloud_off_rounded : Icons.cloud_upload_rounded,
-            size: 15,
-            color: AppTheme.warning,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              isOffline
-                  ? 'Mode Offline-First (Cache Lokal): Perubahan di garasi/parkir tersimpan aman${pending > 0 ? ' ($pending antrean sync)' : ''}.'
-                  : '$pending perubahan lokal menunggu sinkronisasi otomatis ke Supabase.',
-              style: const TextStyle(fontSize: 11, color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 8),
-          TextButton(
-            style: TextButton.styleFrom(
-              foregroundColor: AppTheme.warning,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            onPressed: () => showSyncAndPrivacyDialog(context, state),
-            child: const Text('Kelola', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
-    );
-  }
-}
 
-// Helper item for role and user-driven navigation
-class NavItemConfig {
-  final AppTabType tabType;
-  final String label;
-  final IconData icon;
-  final IconData selectedIcon;
-  final Widget view;
-  final int? badgeCount;
-
-  const NavItemConfig({
-    required this.tabType,
-    required this.label,
-    required this.icon,
-    required this.selectedIcon,
-    required this.view,
-    this.badgeCount,
-  });
-}
-
-// Intent Classes for Shortcuts
-class NewBookingIntent extends Intent {
-  const NewBookingIntent();
-}
-
-class SearchFleetIntent extends Intent {
-  const SearchFleetIntent();
-}
-
-class RefreshDataIntent extends Intent {
-  const RefreshDataIntent();
 }

@@ -6,6 +6,14 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 bool get isDesktopLoopbackSupported =>
     !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
 
+/// Escapes untrusted text before it is interpolated into the callback HTML.
+String _escapeHtml(String value) => value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+
 /// Starts a temporary localhost HTTP callback server on desktop platforms so
 /// Google OAuth redirects back cleanly on Windows/macOS/Linux.
 Future<bool> signInWithGoogleDesktopLoopback(SupabaseClient client) async {
@@ -85,7 +93,7 @@ Future<bool> signInWithGoogleDesktopLoopback(SupabaseClient client) async {
                   '<p>Sesi terautentikasi. Anda dapat menutup tab browser ini dan kembali ke aplikasi RentDesk.</p></body></html>'
                 : '<html><body style="font-family:sans-serif;background:#061617;color:#F0FDFA;padding:40px;text-align:center;">'
                   '<h2 style="color:#EF4444;">Login Google Gagal</h2>'
-                  '<p>${failureReason ?? "Sesi tidak diterima. Pastikan http://localhost:** terdaftar di Supabase Redirect URLs."}</p></body></html>',
+                  '<p>${_escapeHtml(failureReason ?? "Sesi tidak diterima. Pastikan http://localhost:** terdaftar di Supabase Redirect URLs.")}</p></body></html>',
           );
         await request.response.close();
 
@@ -105,7 +113,7 @@ Future<bool> signInWithGoogleDesktopLoopback(SupabaseClient client) async {
           ..headers.contentType = ContentType.html
           ..write(
             '<html><body style="font-family:sans-serif;background:#061617;color:#F0FDFA;padding:40px;text-align:center;">'
-            '<h2 style="color:#EF4444;">Terjadi Kesalahan OAuth</h2><p>$e</p></body></html>',
+            '<h2 style="color:#EF4444;">Terjadi Kesalahan OAuth</h2><p>${_escapeHtml(e.toString())}</p></body></html>',
           );
         await request.response.close();
       } catch (_) {}

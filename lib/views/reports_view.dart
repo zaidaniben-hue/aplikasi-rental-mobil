@@ -14,10 +14,19 @@ class ReportsView extends StatelessWidget {
     final state = context.watch<AppState>();
     final currency = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
 
-    final totalRevenue = state.rentals.fold(0.0, (sum, r) => sum + r.totalAmount);
+    // Paid revenue: only COMPLETED (settled) rentals count as realized income;
+    // BOOKED orders are tracked separately in the revenue breakdown card.
+    final totalRevenue = state.rentals
+        .where((r) => r.rentalStatus == 'COMPLETED')
+        .fold(0.0, (sum, r) => sum + r.totalAmount);
     final totalOvertime = state.rentals.fold(0.0, (sum, r) => sum + r.overtimeFee);
     final totalDamage = state.rentals.fold(0.0, (sum, r) => sum + r.damageFee);
-    const estimatedMaintenanceCost = 750000.0;
+    // Estimated maintenance cost computed from the fleet's predicted service
+    // budget (per-vehicle ML maintenance cost) instead of a hardcoded constant.
+    final estimatedMaintenanceCost = state.vehicles.fold<double>(
+      0.0,
+      (sum, v) => sum + state.getPredictedMaintenanceCost(v),
+    );
     final netProfit = totalRevenue - estimatedMaintenanceCost;
 
     final isMobile = MediaQuery.of(context).size.width < 800;
@@ -327,10 +336,10 @@ class ReportsView extends StatelessWidget {
               height: 10,
               child: Row(
                 children: [
-                  Expanded(flex: countDisewa.clamp(1, 999), child: Container(color: AppTheme.accentPurple)),
-                  Expanded(flex: countBooking.clamp(1, 999), child: Container(color: AppTheme.primary)),
-                  Expanded(flex: countTersedia.clamp(1, 999), child: Container(color: AppTheme.success)),
-                  Expanded(flex: countPerawatan.clamp(1, 999), child: Container(color: AppTheme.warning)),
+                  if (countDisewa > 0) Expanded(flex: countDisewa, child: Container(color: AppTheme.accentPurple)),
+                  if (countBooking > 0) Expanded(flex: countBooking, child: Container(color: AppTheme.primary)),
+                  if (countTersedia > 0) Expanded(flex: countTersedia, child: Container(color: AppTheme.success)),
+                  if (countPerawatan > 0) Expanded(flex: countPerawatan, child: Container(color: AppTheme.warning)),
                 ],
               ),
             ),

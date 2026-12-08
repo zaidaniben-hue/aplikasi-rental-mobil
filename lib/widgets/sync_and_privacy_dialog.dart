@@ -3,7 +3,6 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../providers/app_state.dart';
 import '../services/privacy_security_service.dart';
-import '../services/supabase_service.dart';
 import '../theme/app_theme.dart';
 
 void showSyncAndPrivacyDialog(BuildContext context, AppState state, {int initialTab = 0}) {
@@ -114,7 +113,7 @@ class _SyncAndPrivacyDialogState extends State<_SyncAndPrivacyDialog> {
   }
 
   Widget _buildOfflineSyncTab(BuildContext context, AppState state, DateFormat df) {
-    final isOnline = state.isOnline && SupabaseService().isConnected;
+    final isOnline = state.isOnline;
 
     return SingleChildScrollView(
       child: Column(
@@ -166,19 +165,22 @@ class _SyncAndPrivacyDialogState extends State<_SyncAndPrivacyDialog> {
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: AppTheme.border),
             ),
-            child: SwitchListTile(
-              dense: true,
-              activeThumbColor: AppTheme.warning,
-              title: const Text(
-                'Mode Garasi / Parkir Tertutup (Paksa Offline)',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
+            child: Material(
+              color: AppTheme.surfaceInput,
+              child: SwitchListTile(
+                dense: true,
+                activeThumbColor: AppTheme.warning,
+                title: const Text(
+                  'Mode Garasi / Parkir Tertutup (Paksa Offline)',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
+                ),
+                subtitle: const Text(
+                  'Simpan transaksi ke cache lokal terlebih dahulu; nonaktifkan untuk memicu sinkronisasi otomatis.',
+                  style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                ),
+                value: state.isOfflineModeForced,
+                onChanged: (val) => state.setOfflineModeForced(val),
               ),
-              subtitle: const Text(
-                'Simpan transaksi ke cache lokal terlebih dahulu; nonaktifkan untuk memicu sinkronisasi otomatis.',
-                style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-              ),
-              value: state.isOfflineModeForced,
-              onChanged: (val) => state.setOfflineModeForced(val),
             ),
           ),
           const SizedBox(height: 12),
@@ -309,6 +311,26 @@ class _SyncAndPrivacyDialogState extends State<_SyncAndPrivacyDialog> {
                         ],
                       ),
                     ),
+                    if (op.isDeadLetter)
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextButton(
+                            onPressed: () => state.retryFailedSyncOperation(op),
+                            child: const Text(
+                              'Coba Lagi',
+                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppTheme.warning),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => state.discardSyncOperation(op),
+                            child: const Text(
+                              'Buang',
+                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppTheme.danger),
+                            ),
+                          ),
+                        ],
+                      ),
                   ],
                 ),
               ),

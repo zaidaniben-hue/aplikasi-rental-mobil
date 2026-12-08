@@ -68,7 +68,7 @@ class SupabaseService {
         authOptions: const FlutterAuthClientOptions(
           authFlowType: AuthFlowType.pkce,
         ),
-        debug: true,
+        debug: kDebugMode,
       );
       _client = Supabase.instance.client;
       _supabaseUrl = targetUrl;
@@ -340,16 +340,15 @@ class SupabaseService {
   // SUPABASE MUTATION OPERATIONS (CRUD)
   // ==========================================
 
-  /// Upsert Vehicle
-  Future<bool> upsertVehicle(Vehicle vehicle) async {
-    if (!isConnected) return false;
-    try {
-      await client.from('vehicles').upsert(vehicle.toJson());
-      return true;
-    } catch (e) {
-      debugPrint('Supabase upsertVehicle error: $e');
-      return false;
+  /// Upsert Vehicle.
+  ///
+  /// Throws on failure (including a [PostgrestException]) so the sync queue can
+  /// surface the server's real reason instead of a generic connection error.
+  Future<void> upsertVehicle(Vehicle vehicle) async {
+    if (!isConnected) {
+      throw Exception('Supabase belum terhubung.');
     }
+    await client.from('vehicles').upsert(vehicle.toJson());
   }
 
   /// Update Vehicle Status & Odometer
@@ -368,16 +367,15 @@ class SupabaseService {
     }
   }
 
-  /// Upsert Customer
-  Future<bool> upsertCustomer(Customer customer) async {
-    if (!isConnected) return false;
-    try {
-      await client.from('customers').upsert(customer.toJson());
-      return true;
-    } catch (e) {
-      debugPrint('Supabase upsertCustomer error: $e');
-      return false;
+  /// Upsert Customer.
+  ///
+  /// Throws on failure (including a [PostgrestException]) so the sync queue can
+  /// surface the server's real reason instead of a generic connection error.
+  Future<void> upsertCustomer(Customer customer) async {
+    if (!isConnected) {
+      throw Exception('Supabase belum terhubung.');
     }
+    await client.from('customers').upsert(customer.toJson());
   }
 
   /// Anonymize Customer PII on Supabase (UU PDP Data Retention / Right-to-Erasure)
@@ -557,106 +555,6 @@ class SupabaseService {
   // ==========================================
   // EDGE FUNCTIONS
   // ==========================================
-
-  // Edge Function: validate-and-book
-  Future<Map<String, dynamic>> invokeValidateAndBook({
-    required String customerId,
-    required String vehicleId,
-    required DateTime startTime,
-    required DateTime plannedEndTime,
-    required double dailyRate,
-    double downPayment = 0,
-    double depositAmount = 0,
-    String? notes,
-  }) async {
-    final response = await client.functions.invoke(
-      'validate-and-book',
-      body: {
-        'customerId': customerId,
-        'vehicleId': vehicleId,
-        'startTime': startTime.toIso8601String(),
-        'plannedEndTime': plannedEndTime.toIso8601String(),
-        'dailyRate': dailyRate,
-        'downPayment': downPayment,
-        'depositAmount': depositAmount,
-        'notes': notes,
-      },
-    );
-
-    if (response.status != 200 && response.status != 201) {
-      final data = response.data;
-      final msg = data is Map ? data['error'] : 'Gagal membuat reservasi';
-      throw Exception(msg);
-    }
-
-    return Map<String, dynamic>.from(response.data);
-  }
-
-  // Edge Function: checkout-rental
-  Future<Map<String, dynamic>> invokeCheckout({
-    required String rentalId,
-    required int odometerStart,
-    required int fuelLevel,
-    required List<BodyDefectPoint> defects,
-    String? notes,
-    double? depositReceived,
-    String? paymentMethod,
-  }) async {
-    final response = await client.functions.invoke(
-      'checkout-rental',
-      body: {
-        'rentalId': rentalId,
-        'odometerStart': odometerStart,
-        'fuelLevel': fuelLevel,
-        'bodyDefects': defects.map((d) => d.toJson()).toList(),
-        'notes': notes,
-        'depositReceived': depositReceived,
-        'paymentMethod': paymentMethod,
-      },
-    );
-
-    if (response.status != 200) {
-      final data = response.data;
-      final msg = data is Map ? data['error'] : 'Gagal memproses check-out';
-      throw Exception(msg);
-    }
-
-    return Map<String, dynamic>.from(response.data);
-  }
-
-  // Edge Function: checkin-settlement
-  Future<Map<String, dynamic>> invokeCheckin({
-    required String rentalId,
-    required int odometerEnd,
-    required int fuelLevelEnd,
-    DateTime? actualEndTime,
-    List<BodyDefectPoint>? defectsEnd,
-    double damageFeeManual = 0,
-    String? notes,
-    bool vehicleNeedsMaintenance = false,
-  }) async {
-    final response = await client.functions.invoke(
-      'checkin-settlement',
-      body: {
-        'rentalId': rentalId,
-        'odometerEnd': odometerEnd,
-        'fuelLevelEnd': fuelLevelEnd,
-        'actualEndTime': (actualEndTime ?? DateTime.now()).toIso8601String(),
-        'bodyDefectsEnd': defectsEnd?.map((d) => d.toJson()).toList() ?? [],
-        'damageFeeManual': damageFeeManual,
-        'notes': notes,
-        'vehicleNeedsMaintenance': vehicleNeedsMaintenance,
-      },
-    );
-
-    if (response.status != 200) {
-      final data = response.data;
-      final msg = data is Map ? data['error'] : 'Gagal memproses check-in';
-      throw Exception(msg);
-    }
-
-    return Map<String, dynamic>.from(response.data);
-  }
 
   // Edge Function: maintenance-monitor
   Future<Map<String, dynamic>> invokeMaintenanceMonitor() async {

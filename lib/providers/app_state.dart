@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 import '../models/models.dart';
@@ -8,8 +9,12 @@ import '../services/local_cache_service.dart';
 import '../services/mock_data.dart';
 import '../services/privacy_security_service.dart';
 import '../services/rental_pricing.dart';
+import '../services/rental_service.dart';
 import '../services/supabase_service.dart';
+import '../services/sync_engine.dart';
 import '../services/machine_learning/ml_service.dart';
+import '../models/car_recommendation.dart';
+import '../services/car_recommendation_service.dart';
 
 class AppState extends ChangeNotifier {
   final LocalCacheService _localCache;
@@ -22,18 +27,35 @@ class AppState extends ChangeNotifier {
     LocalCacheService? localCacheService,
     ConnectivityService? connectivityService,
     SupabaseService? supabaseService,
+    CarRecommendationService? carRecommendationService,
     bool enableAutoMonitor = true,
+    bool enableMlTraining = true,
   })  : _localCache = localCacheService ?? LocalCacheService(),
         _connectivity = connectivityService ?? ConnectivityService(),
         _supabase = supabaseService ?? SupabaseService(),
-        _enableAutoMonitor = enableAutoMonitor;
+        _enableAutoMonitor = enableAutoMonitor,
+        _enableMlTraining = enableMlTraining {
+    _carRecommendationService =
+        carRecommendationService ?? CarRecommendationService(supabaseService: _supabase);
+    _syncEngine = SyncEngine(
+      execute: _executeSyncOperation,
+      persist: (queue) => _localCache.saveQueue(queue, accountKey: activeAccountKey),
+      onChanged: notifyListeners,
+      maxRetries: maxSyncRetries,
+    );
+  }
+
+  late final SyncEngine _syncEngine;
 
   @override
   void dispose() {
+    _disposed = true;
     _authSubscription?.cancel();
     _connectivity.stopMonitoring();
     super.dispose();
   }
+
+  bool _disposed = false;
   // Predefined System Users (Tab tetap untuk setiap pengguna sesuai pekerjaannya)
   static final List<AppUser> initialUsers = [
     AppUser(
@@ -314,7 +336,7 @@ class AppState extends ChangeNotifier {
     _isAuthenticated = false;
     _currentUser = null;
     _currentTabIndex = 0;
-    _pendingSyncQueue.clear();
+    _syncEngine.clear();
     _lastSyncTime = null;
     _isLoadedFromCache = false;
     // Keep the encrypted pending queue: unsynced work is restored on the next
@@ -396,10 +418,9 @@ class AppState extends ChangeNotifier {
   bool get isLoadedFromCache => _isLoadedFromCache;
   DateTime? get lastCachedAt => _lastCachedAt;
 
-  final List<SyncOperation> _pendingSyncQueue = [];
-  List<SyncOperation> get pendingSyncQueue => List.unmodifiable(_pendingSyncQueue);
-  int get pendingSyncCount => _pendingSyncQueue.length;
-  int get failedSyncCount => _pendingSyncQueue.where((op) => op.isDeadLetter).length;
+  List<SyncOperation> get pendingSyncQueue => _syncEngine.queue;
+  int get pendingSyncCount => _syncEngine.pendingCount;
+  int get failedSyncCount => _syncEngine.failedCount;
 
   /// How many times an operation may fail before it becomes a dead letter.
   static const int maxSyncRetries = 5;
@@ -457,9 +478,37 @@ class AppState extends ChangeNotifier {
   final MlService _mlService = MlService();
   MlService get mlService => _mlService;
 
+  // AI Recommendation Service (Supabase Edge Function `car-recommendation`)
+  late final CarRecommendationService _carRecommendationService;
+  CarRecommendationService get carRecommendationService => _carRecommendationService;
+
+  final bool _enableMlTraining;
+
   void reTrainMlModels() {
+    if (!_enableMlTraining || _disposed) return;
     _mlService.initAndTrainAllModels(vehicles: _vehicles, rentals: _rentals);
     notifyListeners();
+  }
+
+  bool _mlTrainingScheduled = false;
+
+  /// Defers ML retraining to after the current frame: it trains thousands of
+  /// epochs and used to block login/sync. Multiple calls coalesce into one run.
+  void _scheduleMlTraining() {
+    if (!_enableMlTraining || _mlTrainingScheduled || _disposed) return;
+    _mlTrainingScheduled = true;
+
+    void run() {
+      _mlTrainingScheduled = false;
+      if (!_disposed) reTrainMlModels();
+    }
+
+    try {
+      SchedulerBinding.instance.addPostFrameCallback((_) => run());
+    } catch (_) {
+      // No Flutter binding (pure Dart tests): defer to the microtask queue.
+      scheduleMicrotask(run);
+    }
   }
 
   // --- ML Integration Helper Methods ---
@@ -478,10 +527,32 @@ class AppState extends ChangeNotifier {
     final custId = rental.customerId;
     final pastRentals = _rentals.where((r) => r.customerId == custId && r.id != rental.id);
     final hasPastLate = pastRentals.any((r) => r.isOverdue || r.overtimeFee > 0);
+
+    // Use this rental's real odometer readings when inspections exist;
+    // otherwise fall back to the training default.
+    final checkout = _inspections
+        .where((i) => i.rentalId == rental.id && i.type == 'CHECK_OUT')
+        .lastOrNull;
+    final checkin = _inspections
+        .where((i) => i.rentalId == rental.id && i.type == 'CHECK_IN')
+        .lastOrNull;
+    final days = rental.durationDays <= 0 ? 1 : rental.durationDays;
+
+    var kmPerDay = 75.0;
+    if (checkout != null && checkin != null) {
+      kmPerDay = ((checkin.odometer - checkout.odometer) / days).clamp(1.0, 500.0).toDouble();
+    } else if (checkout != null) {
+      final vehicle = _vehicles.where((v) => v.id == rental.vehicleId).firstOrNull;
+      if (vehicle != null && vehicle.odometerCurrent >= checkout.odometer) {
+        kmPerDay = ((vehicle.odometerCurrent - checkout.odometer) / days).clamp(1.0, 500.0).toDouble();
+      }
+    }
+
     return _mlService.predictRentalLateProbability(
       durationDays: rental.durationDays.toDouble(),
       hasPastLate: hasPastLate,
-      kmPerDay: 75.0,
+      kmPerDay: kmPerDay,
+      // No birthdate is stored for customers, so the model keeps its default.
       customerAge: 30.0,
     );
   }
@@ -615,7 +686,7 @@ class AppState extends ChangeNotifier {
     _inspections.clear();
     _selectedVehicle = null;
     evaluateAllMaintenance();
-    reTrainMlModels();
+    _scheduleMlTraining();
   }
 
   void _seedAccountBaseline({required String accountScope}) {
@@ -657,7 +728,7 @@ class AppState extends ChangeNotifier {
     }
 
     evaluateAllMaintenance();
-    reTrainMlModels();
+    _scheduleMlTraining();
   }
 
   Future<void> _loadAccountWorkspace({required String accountKey}) async {
@@ -725,9 +796,7 @@ class AppState extends ChangeNotifier {
     final snapshot = await _localCache.loadSnapshot(accountKey: targetKey);
     final queue = await _localCache.loadQueue(accountKey: targetKey);
 
-    _pendingSyncQueue
-      ..clear()
-      ..addAll(queue);
+    _syncEngine.restore(queue);
 
     if (snapshot != null &&
         (snapshot.vehicles.isNotEmpty ||
@@ -757,7 +826,7 @@ class AppState extends ChangeNotifier {
             );
 
       evaluateAllMaintenance();
-      reTrainMlModels();
+      _scheduleMlTraining();
       notifyListeners();
     } else {
       await _persistSnapshotToCache(accountKey: targetKey);
@@ -778,96 +847,89 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _enqueueAndAttemptSync(SyncOperation operation) async {
-    _pendingSyncQueue.add(operation);
+    await _syncEngine.enqueue(operation);
     await _persistSnapshotToCache();
-    await _localCache.saveQueue(_pendingSyncQueue, accountKey: activeAccountKey);
-    notifyListeners();
 
-    if (isOnline && _supabase.isConnected) {
+    if (isOnline) {
       await flushPendingSyncQueue();
     }
   }
 
   /// Flushes queued offline operations to Supabase in FIFO order.
-  Future<int> flushPendingSyncQueue() async {
-    if (_isOfflineModeForced || !_supabase.isConnected || _pendingSyncQueue.isEmpty) {
-      return 0;
-    }
-
-    final reachable = await _connectivity.checkOnline();
-    _isOnline = reachable;
-    if (!reachable) {
-      notifyListeners();
-      return 0;
-    }
-
-    int flushed = 0;
-    final remaining = <SyncOperation>[];
-    bool stopOnFailure = false;
-
-    for (final op in _pendingSyncQueue) {
-      if (stopOnFailure) {
-        remaining.add(op);
-        continue;
-      }
-
-      // Already gave up on this one; never retry it automatically.
-      if (op.isDeadLetter) {
-        remaining.add(op);
-        continue;
-      }
-
-      final ok = await _executeSyncOperation(op);
-      if (ok) {
-        flushed++;
-      } else {
-        final retries = op.retryCount + 1;
-        final isDead = retries >= maxSyncRetries;
-        remaining.add(
-          op.copyWith(
-            retryCount: retries,
-            lastError: isDead
-                ? 'Gagal ${op.type.label} setelah $retries percobaan: ${op.type.label} tidak dapat disinkronkan.'
-                : 'Koneksi tidak stabil saat mengirim ${op.type.label}',
-            isDeadLetter: isDead,
-          ),
-        );
-        stopOnFailure = true;
-      }
-    }
-
-    _pendingSyncQueue
-      ..clear()
-      ..addAll(remaining);
-    await _localCache.saveQueue(_pendingSyncQueue, accountKey: activeAccountKey);
-    if (flushed > 0 && _pendingSyncQueue.isEmpty) {
-      _lastSyncTime = DateTime.now();
-      await _persistSnapshotToCache();
-    }
-    notifyListeners();
-    return flushed;
+  Future<int> flushPendingSyncQueue() {
+    return _syncEngine.flush(
+      isEnabled: () => !_isOfflineModeForced,
+      checkReachable: () async {
+        final reachable = await _connectivity.checkOnline();
+        _isOnline = reachable;
+        return reachable;
+      },
+      onAllFlushed: () async {
+        _lastSyncTime = DateTime.now();
+        await _persistSnapshotToCache();
+      },
+    );
   }
 
-  /// Drops operations that exhausted their retries so the user can clear a
-  /// stuck queue after inspecting the errors in the sync dialog.
+  /// Discards every dead-lettered operation, rolling back the optimistic local
+  /// rows they created so no phantom unit/customer is left behind.
   Future<void> clearFailedSyncOperations() async {
-    if (failedSyncCount == 0) return;
-    _pendingSyncQueue.removeWhere((op) => op.isDeadLetter);
-    await _localCache.saveQueue(_pendingSyncQueue, accountKey: activeAccountKey);
+    final failed = _syncEngine.queue.where((op) => op.isDeadLetter).toList();
+    for (final op in failed) {
+      await discardSyncOperation(op);
+    }
+  }
+
+  /// Removes one queued operation (e.g. a payload the server permanently
+  /// rejects) and rolls back the optimistic local row it added.
+  Future<void> discardSyncOperation(SyncOperation operation) async {
+    await _syncEngine.remove(operation.id);
+
+    if (operation.type == SyncOperationType.upsertVehicle) {
+      final payload = operation.payload['vehicle'];
+      final vehicleId = payload is Map ? payload['id']?.toString() : null;
+      if (vehicleId != null) {
+        _vehicles.removeWhere((v) => v.id == vehicleId);
+      }
+    } else if (operation.type == SyncOperationType.upsertCustomer) {
+      final payload = operation.payload['customer'];
+      final customerId = payload is Map ? payload['id']?.toString() : null;
+      if (customerId != null) {
+        _customers.removeWhere((c) => c.id == customerId);
+      }
+    }
+
+    await _persistSnapshotToCache();
     notifyListeners();
   }
 
-  Future<bool> _executeSyncOperation(SyncOperation op) async {
+  /// Re-queues a dead-lettered operation for another sync attempt (e.g. after
+  /// the server-side function has been fixed) instead of discarding it.
+  Future<void> retryFailedSyncOperation(SyncOperation operation) async {
+    await _syncEngine.retryDeadLetter(operation);
+    if (isOnline) {
+      await flushPendingSyncQueue();
+    }
+  }
+
+  Future<SyncFailure?> _executeSyncOperation(SyncOperation op) async {
     try {
       switch (op.type) {
         case SyncOperationType.createBooking:
-          return await _executeCreateBooking(op.payload);
+          await _executeCreateBooking(op.payload);
+          return null;
 
         case SyncOperationType.checkOut:
-          return await _executeCheckOut(op.payload);
+          final ok = await _executeCheckOut(op.payload);
+          return ok
+              ? null
+              : const SyncFailure('Data check-out tidak lengkap dan tidak dapat diproses ulang.', permanent: true);
 
         case SyncOperationType.checkIn:
-          return await _executeCheckIn(op.payload);
+          final ok = await _executeCheckIn(op.payload);
+          return ok
+              ? null
+              : const SyncFailure('Data check-in tidak lengkap dan tidak dapat diproses ulang.', permanent: true);
 
         case SyncOperationType.completeMaintenance:
           final vehicleId = op.payload['vehicle_id'].toString();
@@ -880,14 +942,19 @@ class AppState extends ChangeNotifier {
           final completedDate = DateTime.tryParse(op.payload['completed_date']?.toString() ?? '') ?? DateTime.now();
 
           final okVehicle = await _supabase.updateVehicleStatus(vehicleId, VehicleStatus.tersedia, odometer: odometer);
-          if (!okVehicle) return false;
-          await _supabase.updateMaintenanceRule(
+          if (!okVehicle) {
+            return const SyncFailure('Gagal memperbarui status kendaraan.');
+          }
+          final okRule = await _supabase.updateMaintenanceRule(
             vehicleId: vehicleId,
             serviceType: serviceType,
             lastServiceKm: odometer,
             lastServiceDate: completedDate,
           );
-          return await _supabase.logMaintenance(
+          if (!okRule) {
+            return const SyncFailure('Gagal memperbarui aturan perawatan kendaraan.');
+          }
+          final okLog = await _supabase.logMaintenance(
             id: logId,
             vehicleId: vehicleId,
             ruleId: ruleId,
@@ -896,26 +963,78 @@ class AppState extends ChangeNotifier {
             odometerAtService: odometer,
             totalCost: cost,
           );
+          return okLog ? null : const SyncFailure('Gagal menyimpan log perawatan.');
 
         case SyncOperationType.upsertVehicle:
           final vehicle = Vehicle.fromJson(Map<String, dynamic>.from(op.payload['vehicle']));
-          return await _supabase.upsertVehicle(vehicle);
+          await _supabase.upsertVehicle(vehicle);
+          return null;
 
         case SyncOperationType.upsertCustomer:
           final customer = Customer.fromJson(Map<String, dynamic>.from(op.payload['customer']));
-          return await _supabase.upsertCustomer(customer);
+          await _supabase.upsertCustomer(customer);
+          return null;
 
         case SyncOperationType.anonymizeCustomerPii:
           final customerId = op.payload['customer_id'].toString();
-          return await _supabase.anonymizeCustomerPii(customerId);
+          final ok = await _supabase.anonymizeCustomerPii(customerId);
+          return ok ? null : const SyncFailure('Gagal menganonimkan data pelanggan.');
       }
     } catch (e) {
       debugPrint('Sync operation ${op.type.code} failed: $e');
-      return false;
+      return _syncFailureFrom(e);
     }
   }
 
-  Future<bool> _executeCreateBooking(Map<String, dynamic> payload) async {
+  /// Converts a thrown write error into a user-facing [SyncFailure], flagging
+  /// errors that retrying cannot fix (duplicate keys, RLS, malformed rows).
+  SyncFailure _syncFailureFrom(Object error) {
+    if (error is PostgrestException) {
+      final code = error.code ?? '';
+      final message = error.message;
+
+      if (code == '23505') {
+        return SyncFailure(_describeUniqueViolation(message), permanent: true);
+      }
+
+      const permanentCodes = {
+        '23502', // not-null violation
+        '23503', // foreign-key violation
+        '23514', // check-constraint violation
+        '42501', // insufficient privilege / RLS
+        '42703', // undefined column
+        '42P01', // undefined table
+        'PGRST204', // column not found in schema cache
+      };
+      if (permanentCodes.contains(code)) {
+        return SyncFailure('Server menolak data: $message', permanent: true);
+      }
+
+      return SyncFailure('Server menolak data${code.isEmpty ? '' : ' ($code)'}: $message');
+    }
+
+    return SyncFailure('Gagal mengirim ke server: $error');
+  }
+
+  /// Turns Postgres unique-violation text into an actionable Indonesian message.
+  String _describeUniqueViolation(String message) {
+    final lower = message.toLowerCase();
+    if (lower.contains('uq_vehicles_owner_vin') || lower.contains('vehicles_vin_key')) {
+      return 'VIN / nomor rangka kendaraan sudah terdaftar. Gunakan VIN unit yang berbeda.';
+    }
+    if (lower.contains('uq_vehicles_owner_plate') || lower.contains('vehicles_plate_number_key')) {
+      return 'Nomor polisi sudah terdaftar di armada.';
+    }
+    if (lower.contains('uq_customers_owner_nik') || lower.contains('customers_nik_key')) {
+      return 'NIK pelanggan sudah terdaftar.';
+    }
+    if (lower.contains('uq_rentals_owner_tx') || lower.contains('rentals_transaction_code_key')) {
+      return 'Kode transaksi sewa sudah digunakan.';
+    }
+    return 'Data sudah ada (duplikat): $message';
+  }
+
+  Future<void> _executeCreateBooking(Map<String, dynamic> payload) async {
     // Step 2 queue payload (server-authoritative RPC).
     if (payload.containsKey('rental_id') || payload.containsKey('client_request_id')) {
       final result = await _supabase.createBookingRpc(
@@ -930,7 +1049,7 @@ class AppState extends ChangeNotifier {
         rentalId: payload['rental_id']?.toString(),
       );
       _reconcileServerResult(result);
-      return true;
+      return;
     }
 
     // Backward compatibility: a pre-Step-2 queue entry stored the full rental.
@@ -947,7 +1066,6 @@ class AppState extends ChangeNotifier {
       rentalId: rental.id,
     );
     _reconcileServerResult(result);
-    return true;
   }
 
   Future<bool> _executeCheckOut(Map<String, dynamic> payload) async {
@@ -1081,7 +1199,21 @@ class AppState extends ChangeNotifier {
 
   // Live Two-Way Sync with Supabase Database (Push pending queue -> Pull remote -> Cache)
   Future<void> syncWithSupabase() async {
-    if (_isOfflineModeForced || !_supabase.isConnected) {
+    if (_isOfflineModeForced) {
+      _isOnline = false;
+      await _persistSnapshotToCache();
+      notifyListeners();
+      return;
+    }
+
+    // Trust the live connectivity probe over the (possibly stale) Supabase
+    // client connection flag so a just-restored network actually flushes the
+    // offline queue instead of bailing out early.
+    final reachable = await _connectivity.checkOnline();
+    _isOnline = reachable;
+    notifyListeners();
+
+    if (!reachable) {
       _isOnline = false;
       await _persistSnapshotToCache();
       notifyListeners();
@@ -1094,12 +1226,12 @@ class AppState extends ChangeNotifier {
 
     try {
       // 1. Flush any offline operations queued in garage/parking dead zones first
-      if (_pendingSyncQueue.isNotEmpty) {
+      if (_syncEngine.isNotEmpty) {
         await flushPendingSyncQueue();
       }
 
-      if (_pendingSyncQueue.isNotEmpty || !isOnline) {
-        _syncError = 'Sebagian data masih tertunda di antrean lokal (${_pendingSyncQueue.length} item).';
+      if (_syncEngine.isNotEmpty || !isOnline) {
+        _syncError = 'Sebagian data masih tertunda di antrean lokal ($pendingSyncCount item).';
         return;
       }
 
@@ -1121,8 +1253,8 @@ class AppState extends ChangeNotifier {
       ).wait;
 
       // Do not overwrite locally queued edits if new mutations occurred mid-fetch
-      if (_pendingSyncQueue.isNotEmpty) {
-        _syncError = 'Sebagian data masih tertunda di antrean lokal (${_pendingSyncQueue.length} item).';
+      if (_syncEngine.isNotEmpty) {
+        _syncError = 'Sebagian data masih tertunda di antrean lokal ($pendingSyncCount item).';
         return;
       }
 
@@ -1166,7 +1298,7 @@ class AppState extends ChangeNotifier {
       }
 
       evaluateAllMaintenance();
-      reTrainMlModels();
+      _scheduleMlTraining();
       if (failedSections.isEmpty) {
         _lastSyncTime = DateTime.now();
       } else {
@@ -1209,6 +1341,31 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
+  // AI-Powered Car Recommendation
+  /// Meminta rekomendasi kendaraan ideal via Supabase Edge Function AI
+  /// (Gemini). [candidates] wajib berupa unit tersedia yang akan divalidasi
+  /// server-side; respons AI yang menyarankan kendaraan tidak ada di daftar ini
+  /// akan ditolak.
+  Future<CarRecommendation> recommendCar({
+    required String useCase,
+    required DateTime startTime,
+    required DateTime plannedEndTime,
+    required List<Vehicle> candidates,
+    double? budgetPerDay,
+    int passengers = 5,
+    Map<String, dynamic> customerProfile = const {},
+  }) {
+    return _carRecommendationService.recommendCar(
+      useCase: useCase,
+      startTime: startTime,
+      plannedEndTime: plannedEndTime,
+      candidates: candidates,
+      budgetPerDay: budgetPerDay,
+      passengers: passengers,
+      customerProfile: customerProfile,
+    );
+  }
+
   // Create Rental / Booking
   String? createBooking({
     required String customerId,
@@ -1220,29 +1377,26 @@ class AppState extends ChangeNotifier {
     double depositAmount = 0,
     String? notes,
   }) {
-    // 1. Blacklist check
-    final customer = _customers.where((c) => c.id == customerId).firstOrNull;
-    if (customer == null) {
-      return 'Pelanggan tidak ditemukan. Muat ulang data lalu coba lagi.';
-    }
-    if (customer.isBlacklisted) {
-      return 'DITOLAK: Pelanggan terdaftar dalam Daftar Hitam (Blacklist).\nAlasan: ${customer.blacklistReason}';
-    }
-
-    // 2. Double-booking check
+    // 1. Resolve the parties, then apply the shared business rules.
+    final customerMaybe = _customers.where((c) => c.id == customerId).firstOrNull;
+    final vehicleMaybe = _vehicles.where((v) => v.id == vehicleId).firstOrNull;
     final available = isVehicleAvailable(
       vehicleId: vehicleId,
       start: startTime,
       end: plannedEndTime,
     );
-    if (!available) {
-      return 'KONFLIK JADWAL: Unit kendaraan sudah dibooking/disewa pada rentang tanggal tersebut.';
+
+    final validation = RentalService.validateBooking(
+      customer: customerMaybe,
+      vehicle: vehicleMaybe,
+      isVehicleAvailable: available,
+    );
+    if (!validation.isOk) {
+      return validation.error;
     }
 
-    final vehicle = _vehicles.where((v) => v.id == vehicleId).firstOrNull;
-    if (vehicle == null) {
-      return 'Unit kendaraan tidak ditemukan. Muat ulang data lalu coba lagi.';
-    }
+    final customer = customerMaybe!;
+    final vehicle = vehicleMaybe!;
     final durationDays = RentalPricing.durationDays(startTime, plannedEndTime);
     final baseAmount = durationDays * dailyRate;
 
@@ -1314,27 +1468,23 @@ class AppState extends ChangeNotifier {
     String? notes,
     double? depositReceived,
   }) {
-    final rental = _rentals.where((r) => r.id == rentalId).firstOrNull;
-    if (rental == null) {
-      return 'Transaksi sewa tidak ditemukan.';
-    }
-    if (rental.rentalStatus == 'ACTIVE') {
-      return 'Transaksi ini sudah dalam status AKTIF.';
-    }
-    if (rental.rentalStatus == 'COMPLETED' || rental.rentalStatus == 'CANCELLED') {
-      return 'Transaksi berstatus ${rental.rentalStatus} tidak dapat di-checkout.';
+    final rentalMaybe = _rentals.where((r) => r.id == rentalId).firstOrNull;
+    final vehicleMaybe = rentalMaybe == null
+        ? null
+        : _vehicles.where((v) => v.id == rentalMaybe.vehicleId).firstOrNull;
+
+    final validation = RentalService.validateCheckout(
+      rental: rentalMaybe,
+      vehicle: vehicleMaybe,
+      fuelLevel: fuelLevel,
+      odometerStart: odometerStart,
+    );
+    if (!validation.isOk) {
+      return validation.error;
     }
 
-    final vehicle = _vehicles.where((v) => v.id == rental.vehicleId).firstOrNull;
-    if (vehicle == null) {
-      return 'Unit kendaraan untuk transaksi ini tidak ditemukan.';
-    }
-    if (fuelLevel < 1 || fuelLevel > 8) {
-      return 'Level bahan bakar harus berada pada skala 1/8 hingga 8/8.';
-    }
-    if (odometerStart < vehicle.odometerCurrent) {
-      return 'Odometer awal ($odometerStart km) tidak boleh lebih kecil dari odometer terakhir (${vehicle.odometerCurrent} km).';
-    }
+    final rental = rentalMaybe!;
+    final vehicle = vehicleMaybe!;
 
     // Record Inspection
     final inspectionId = const Uuid().v4();
@@ -1392,42 +1542,43 @@ class AppState extends ChangeNotifier {
     String? notes,
     bool vehicleNeedsMaintenance = false,
   }) {
-    final rental = _rentals.where((r) => r.id == rentalId).firstOrNull;
-    if (rental == null) {
-      return {'error': 'Transaksi sewa tidak ditemukan.'};
-    }
-    final vehicle = _vehicles.where((v) => v.id == rental.vehicleId).firstOrNull;
-    if (vehicle == null) {
-      return {'error': 'Unit kendaraan untuk transaksi ini tidak ditemukan.'};
+    final rentalMaybe = _rentals.where((r) => r.id == rentalId).firstOrNull;
+    final vehicleMaybe = rentalMaybe == null
+        ? null
+        : _vehicles.where((v) => v.id == rentalMaybe.vehicleId).firstOrNull;
+
+    Inspection? checkoutInsp;
+    if (rentalMaybe != null && vehicleMaybe != null) {
+      // Latest check-out inspection, with a legacy fallback for old rentals.
+      checkoutInsp = _inspections.lastWhere(
+        (i) => i.rentalId == rentalId && i.type == 'CHECK_OUT',
+        orElse: () => Inspection(
+          id: '',
+          rentalId: rentalId,
+          vehicleId: vehicleMaybe.id,
+          type: 'CHECK_OUT',
+          odometer: vehicleMaybe.odometerCurrent,
+          fuelLevel: 8,
+          bodyDefects: [],
+          createdAt: rentalMaybe.startTime,
+        ),
+      );
     }
 
-    if (rental.rentalStatus != 'ACTIVE') {
-      return {
-        'error': 'Pengembalian hanya dapat diproses untuk sewa berstatus AKTIF (status saat ini: ${rental.rentalStatus}).',
-      };
-    }
-    if (fuelLevelEnd < 1 || fuelLevelEnd > 8) {
-      return {'error': 'Level bahan bakar harus berada pada skala 1/8 hingga 8/8.'};
-    }
-
-    // Fetch checkout inspection
-    final checkoutInsp = _inspections.lastWhere(
-      (i) => i.rentalId == rentalId && i.type == 'CHECK_OUT',
-      orElse: () => Inspection(
-        id: '',
-        rentalId: rentalId,
-        vehicleId: vehicle.id,
-        type: 'CHECK_OUT',
-        odometer: vehicle.odometerCurrent,
-        fuelLevel: 8,
-        bodyDefects: [],
-        createdAt: rental.startTime,
-      ),
+    final validation = RentalService.validateCheckin(
+      rental: rentalMaybe,
+      vehicle: vehicleMaybe,
+      fuelLevelEnd: fuelLevelEnd,
+      odometerEnd: odometerEnd,
+      checkoutOdometer: checkoutInsp?.odometer ?? vehicleMaybe?.odometerCurrent ?? 0,
     );
-
-    if (odometerEnd < checkoutInsp.odometer) {
-      return {'error': 'Odometer akhir tidak boleh lebih kecil dari odometer awal (${checkoutInsp.odometer} km)'};
+    if (!validation.isOk) {
+      return {'error': validation.error};
     }
+
+    final rental = rentalMaybe!;
+    final vehicle = vehicleMaybe!;
+    final checkout = checkoutInsp!;
 
     final settlement = RentalPricing.settle(
       startTime: rental.startTime,
@@ -1437,7 +1588,7 @@ class AppState extends ChangeNotifier {
       baseAmount: rental.baseAmount,
       downPayment: rental.downPayment,
       depositAmount: rental.depositAmount,
-      startFuelLevel: checkoutInsp.fuelLevel,
+      startFuelLevel: checkout.fuelLevel,
       endFuelLevel: fuelLevelEnd,
       damageFee: damageFee,
       fuelCostPerBar: fuelCostPerBar,
@@ -1644,8 +1795,24 @@ class AppState extends ChangeNotifier {
     ));
   }
 
-  // Add new vehicle
-  void addVehicle(Vehicle v) {
+  /// Adds a fleet unit locally and queues it for sync.
+  ///
+  /// Returns a user-facing error message when the unit cannot be added (empty
+  /// identity fields or a duplicate plate/VIN inside the local fleet), so the
+  /// form can reject it before a doomed operation reaches the queue.
+  String? addVehicle(Vehicle v) {
+    final plate = v.plateNumber.trim().toUpperCase();
+    final vin = v.vin.trim().toUpperCase();
+
+    if (plate.isEmpty) return 'Nomor polisi wajib diisi.';
+    if (vin.isEmpty) return 'VIN / nomor rangka wajib diisi.';
+    if (_vehicles.any((existing) => existing.plateNumber.trim().toUpperCase() == plate)) {
+      return 'Nomor polisi $plate sudah terdaftar di armada.';
+    }
+    if (_vehicles.any((existing) => existing.vin.trim().toUpperCase() == vin)) {
+      return 'VIN $vin sudah dipakai unit lain di armada.';
+    }
+
     _vehicles.add(v);
     evaluateAllMaintenance();
     notifyListeners();
@@ -1658,6 +1825,7 @@ class AppState extends ChangeNotifier {
         createdAt: DateTime.now(),
       ),
     ));
+    return null;
   }
 
   // Add new customer (with default 365-day PDP retention expiry)

@@ -149,6 +149,7 @@ CREATE OR REPLACE FUNCTION trigger_customers_pii_protect()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = public, extensions
 AS $$
 BEGIN
     IF NEW.is_pii_anonymized = FALSE THEN
@@ -285,6 +286,7 @@ CREATE OR REPLACE FUNCTION trigger_extend_customer_retention_on_rental()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = public, extensions
 AS $$
 BEGIN
     UPDATE customers

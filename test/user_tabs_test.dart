@@ -10,7 +10,7 @@ void main() {
     late AppState state;
 
     setUp(() {
-      state = AppState();
+      state = AppState(enableMlTraining: false);
     });
 
     test('Only 3 job-based users exist: Kasir, Mekanik, Owner (no administrator)', () {
@@ -134,7 +134,7 @@ void main() {
       tester.view.resetDevicePixelRatio();
     });
 
-    final appState = AppState();
+    final appState = AppState(enableMlTraining: false);
     // Pre-authenticate as Kasir
     appState.login(
       usernameOrEmail: 'kasir@rentdesk.id',

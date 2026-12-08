@@ -390,7 +390,13 @@ REVOKE ALL ON FUNCTION public.encrypt_sensitive_id(TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.decrypt_sensitive_id(BYTEA) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION public.current_app_role() FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.set_my_active_role(user_role) FROM PUBLIC;
+DO $$
+BEGIN
+    -- Guarded: Step 2A may have dropped this function before this file is re-run.
+    IF to_regprocedure('public.set_my_active_role(user_role)') IS NOT NULL THEN
+        EXECUTE 'REVOKE ALL ON FUNCTION public.set_my_active_role(user_role) FROM PUBLIC';
+    END IF;
+END $$;
 REVOKE ALL ON FUNCTION public.anonymize_customer_pii(UUID) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.purge_expired_customer_pii() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.check_vehicle_availability(UUID, TIMESTAMPTZ, TIMESTAMPTZ, UUID) FROM PUBLIC;
@@ -402,7 +408,9 @@ DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
         REVOKE ALL ON FUNCTION public.current_app_role() FROM anon;
-        REVOKE ALL ON FUNCTION public.set_my_active_role(user_role) FROM anon;
+        IF to_regprocedure('public.set_my_active_role(user_role)') IS NOT NULL THEN
+            EXECUTE 'REVOKE ALL ON FUNCTION public.set_my_active_role(user_role) FROM anon';
+        END IF;
         REVOKE ALL ON FUNCTION public.anonymize_customer_pii(UUID) FROM anon;
         REVOKE ALL ON FUNCTION public.purge_expired_customer_pii() FROM anon;
         REVOKE ALL ON FUNCTION public.check_vehicle_availability(UUID, TIMESTAMPTZ, TIMESTAMPTZ, UUID) FROM anon;
@@ -413,7 +421,12 @@ BEGIN
 END $$;
 
 GRANT EXECUTE ON FUNCTION public.current_app_role() TO authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.set_my_active_role(user_role) TO authenticated, service_role;
+DO $$
+BEGIN
+    IF to_regprocedure('public.set_my_active_role(user_role)') IS NOT NULL THEN
+        EXECUTE 'GRANT EXECUTE ON FUNCTION public.set_my_active_role(user_role) TO authenticated, service_role';
+    END IF;
+END $$;
 GRANT EXECUTE ON FUNCTION public.anonymize_customer_pii(UUID) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.purge_expired_customer_pii() TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.check_vehicle_availability(UUID, TIMESTAMPTZ, TIMESTAMPTZ, UUID) TO authenticated, service_role;

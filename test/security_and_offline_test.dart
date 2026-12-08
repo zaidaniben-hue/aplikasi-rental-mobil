@@ -9,6 +9,7 @@ import 'support/test_cache.dart';
 
 class _FakeSupabaseService extends SupabaseService {
   bool connected;
+  bool rpcBlocked;
   int createBookingCalls = 0;
   int checkoutCalls = 0;
   int checkinCalls = 0;
@@ -16,7 +17,7 @@ class _FakeSupabaseService extends SupabaseService {
   int loggedMaintenance = 0;
   int anonymizedCustomers = 0;
 
-  _FakeSupabaseService({this.connected = true}) : super.forTesting();
+  _FakeSupabaseService({this.connected = true, this.rpcBlocked = true}) : super.forTesting();
 
   @override
   bool get isConnected => connected;
@@ -47,7 +48,9 @@ class _FakeSupabaseService extends SupabaseService {
   Future<List<Inspection>?> fetchInspections() async => [];
 
   @override
-  Future<bool> upsertVehicle(Vehicle vehicle) async => connected;
+  Future<void> upsertVehicle(Vehicle vehicle) async {
+    if (!connected) throw Exception('offline');
+  }
 
   @override
   Future<bool> updateVehicleStatus(String vehicleId, VehicleStatus status, {int? odometer}) async {
@@ -57,7 +60,9 @@ class _FakeSupabaseService extends SupabaseService {
   }
 
   @override
-  Future<bool> upsertCustomer(Customer customer) async => connected;
+  Future<void> upsertCustomer(Customer customer) async {
+    if (!connected) throw Exception('offline');
+  }
 
   @override
   Future<bool> anonymizeCustomerPii(String customerId) async {
@@ -78,7 +83,7 @@ class _FakeSupabaseService extends SupabaseService {
     String? clientRequestId,
     String? rentalId,
   }) async {
-    if (!connected) throw Exception('offline');
+    if (rpcBlocked && !connected) throw Exception('offline');
     createBookingCalls++;
     return {'success': true, 'idempotent': false};
   }
@@ -94,7 +99,7 @@ class _FakeSupabaseService extends SupabaseService {
     double? depositReceived,
     String? paymentMethod,
   }) async {
-    if (!connected) throw Exception('offline');
+    if (rpcBlocked && !connected) throw Exception('offline');
     checkoutCalls++;
     return {'success': true, 'idempotent': false};
   }
@@ -112,7 +117,7 @@ class _FakeSupabaseService extends SupabaseService {
     List<String> photoUrls = const [],
     bool vehicleNeedsMaintenance = false,
   }) async {
-    if (!connected) throw Exception('offline');
+    if (rpcBlocked && !connected) throw Exception('offline');
     checkinCalls++;
     return {'success': true, 'idempotent': false};
   }
@@ -309,6 +314,57 @@ void main() {
       expect(fakeSupabase.checkoutCalls, 1);
       expect(fakeSupabase.checkinCalls, 0);
       expect(fakeSupabase.loggedMaintenance, 1);
+    });
+
+    test('auto-sync flushes queued rental ops when connectivity returns even with stale client flag', () async {
+      bool simulatedOnline = false;
+      // Simulates a stale Supabase client connection flag while the live
+      // connectivity probe already reports the network is back.
+      final fakeSupabase = _FakeSupabaseService(connected: false, rpcBlocked: false);
+
+      final state = AppState(
+        localCacheService: createTestLocalCacheService(),
+        connectivityService: ConnectivityService(customProbe: () async => simulatedOnline),
+        supabaseService: fakeSupabase,
+        enableAutoMonitor: false,
+      );
+      await state.loadInitialData();
+      expect(state.isOnline, isFalse);
+
+      final availableVehicle = state.vehicles.firstWhere((v) => v.status == VehicleStatus.tersedia);
+      final cleanCustomer = state.customers.firstWhere((c) => !c.isBlacklisted);
+      final bookingErr = state.createBooking(
+        customerId: cleanCustomer.id,
+        vehicleId: availableVehicle.id,
+        startTime: DateTime.now(),
+        plannedEndTime: DateTime.now().add(const Duration(days: 2)),
+        dailyRate: availableVehicle.dailyRate,
+      );
+      expect(bookingErr, isNull);
+
+      final createdRental = state.rentals.first;
+      final checkoutErr = state.processCheckOut(
+        rentalId: createdRental.id,
+        odometerStart: availableVehicle.odometerCurrent + 10,
+        fuelLevel: 8,
+        defects: [
+          BodyDefectPoint(id: 'd-off-2', view: 'left', x: 0.4, y: 0.5, type: 'scratch', notes: 'Baret garasi'),
+        ],
+      );
+      expect(checkoutErr, isNull);
+
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(state.pendingSyncCount, 2);
+
+      // Connectivity returns -> auto-sync must flush the queued ops even
+      // though the (stale) Supabase client flag still reports disconnected.
+      simulatedOnline = true;
+      await state.checkConnectivityAndSync();
+
+      expect(state.isOnline, isTrue);
+      expect(state.pendingSyncCount, 0);
+      expect(fakeSupabase.createBookingCalls, 1);
+      expect(fakeSupabase.checkoutCalls, 1);
     });
 
     test('logging out clears that account encrypted cache and pending queue', () async {

@@ -7,6 +7,7 @@ import '../services/privacy_security_service.dart';
 import '../services/rental_pricing.dart';
 import '../theme/app_theme.dart';
 import 'car_damage_inspector.dart';
+import 'car_recommendation_panel.dart';
 
 class QuickActionDialogs {
   static final currencyFormat = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
@@ -380,6 +381,18 @@ class QuickActionDialogs {
                             ),
                           ],
                         ),
+                      ),
+                    ],
+
+                    if (selectedCustomer != null) ...[
+                      const SizedBox(height: 16),
+                      CarRecommendationPanel(
+                        key: ValueKey('ai-rec-${selectedCustomer?.id}'),
+                        state: state,
+                        customerId: selectedCustomer!.id,
+                        startTime: startDate,
+                        plannedEndTime: endDate,
+                        onVehicleApplied: (vehicle) => setDlgState(() => selectedVehicle = vehicle),
                       ),
                     ],
 

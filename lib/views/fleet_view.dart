@@ -1044,15 +1044,16 @@ class FleetView extends StatelessWidget {
 
   void _showAddVehicleDialog(BuildContext context, AppState state) {
     final plateController = TextEditingController();
-    final brandController = TextEditingController(text: 'Toyota');
-    final modelController = TextEditingController(text: 'Yaris Cross 1.5 S AT');
-    final vinController = TextEditingController(text: 'MHFM4BA3NPK009988');
-    final engineController = TextEditingController(text: '2NR-VE-112233');
-    final yearController = TextEditingController(text: '2024');
-    final rateController = TextEditingController(text: '500000');
-    final odoController = TextEditingController(text: '5000');
+    final brandController = TextEditingController();
+    final modelController = TextEditingController();
+    final vinController = TextEditingController();
+    final engineController = TextEditingController();
+    final yearController = TextEditingController(text: '2025');
+    final rateController = TextEditingController();
+    final odoController = TextEditingController(text: '0');
     String transmission = 'OTOMATIS';
     String category = 'SUV';
+    String? formError;
 
     showDialog(
       context: context,
@@ -1082,6 +1083,24 @@ class FleetView extends StatelessWidget {
                       const SizedBox(width: 10),
                       Expanded(child: TextField(controller: modelController, decoration: const InputDecoration(labelText: 'Model'))),
                     ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: vinController,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                      labelText: 'VIN / Nomor Rangka',
+                      hintText: 'MHFM4BA3NPK009988',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: engineController,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                      labelText: 'Nomor Mesin',
+                      hintText: '2NR-VE-112233',
+                    ),
                   ),
                   const SizedBox(height: 10),
                   Row(
@@ -1127,6 +1146,22 @@ class FleetView extends StatelessWidget {
                       ),
                     ],
                   ),
+                  if (formError != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppTheme.danger.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppTheme.danger.withValues(alpha: 0.35)),
+                      ),
+                      child: Text(
+                        formError!,
+                        style: const TextStyle(fontSize: 11, color: Color(0xFFFCA5A5), fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1136,22 +1171,56 @@ class FleetView extends StatelessWidget {
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, foregroundColor: Colors.white),
               onPressed: () {
-                if (plateController.text.trim().isEmpty) return;
-                state.addVehicle(Vehicle(
+                final plate = plateController.text.trim().toUpperCase();
+                final vin = vinController.text.trim().toUpperCase();
+                final engine = engineController.text.trim().toUpperCase();
+                final brand = brandController.text.trim();
+                final model = modelController.text.trim();
+                final year = int.tryParse(yearController.text.trim());
+                final rate = double.tryParse(rateController.text.replaceAll(RegExp(r'[^0-9]'), ''));
+                final odometer = int.tryParse(odoController.text.replaceAll(RegExp(r'[^0-9]'), ''));
+
+                String? error;
+                if (plate.isEmpty) {
+                  error = 'Nomor polisi wajib diisi.';
+                } else if (brand.isEmpty || model.isEmpty) {
+                  error = 'Merek dan model wajib diisi.';
+                } else if (vin.length < 5) {
+                  error = 'VIN / nomor rangka wajib diisi (minimal 5 karakter).';
+                } else if (engine.isEmpty) {
+                  error = 'Nomor mesin wajib diisi.';
+                } else if (year == null || year < 1990 || year > 2035) {
+                  error = 'Tahun pembuatan harus antara 1990 dan 2035.';
+                } else if (rate == null || rate <= 0) {
+                  error = 'Tarif sewa per hari harus berupa angka lebih dari 0.';
+                } else if (odometer == null || odometer < 0) {
+                  error = 'Odometer awal harus berupa angka 0 atau lebih.';
+                }
+
+                if (error != null) {
+                  setDlgState(() => formError = error);
+                  return;
+                }
+
+                final failure = state.addVehicle(Vehicle(
                   id: const Uuid().v4(),
-                  plateNumber: plateController.text.trim().toUpperCase(),
-                  vin: vinController.text.trim(),
-                  engineNumber: engineController.text.trim(),
-                  brand: brandController.text.trim(),
-                  model: modelController.text.trim(),
-                  yearMade: int.tryParse(yearController.text) ?? 2024,
+                  plateNumber: plate,
+                  vin: vin,
+                  engineNumber: engine,
+                  brand: brand,
+                  model: model,
+                  yearMade: year!,
                   transmission: transmission,
                   fuelType: 'BENSIN',
                   category: category,
-                  odometerCurrent: int.tryParse(odoController.text) ?? 0,
+                  odometerCurrent: odometer!,
                   status: VehicleStatus.tersedia,
-                  dailyRate: double.tryParse(rateController.text) ?? 400000,
+                  dailyRate: rate!,
                 ));
+                if (failure != null) {
+                  setDlgState(() => formError = failure);
+                  return;
+                }
                 Navigator.pop(ctx);
               },
               child: const Text('Simpan Kendaraan'),

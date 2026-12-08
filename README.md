@@ -60,9 +60,52 @@ supabase functions deploy validate-and-book
 supabase functions deploy checkout-rental
 supabase functions deploy checkin-settlement
 supabase functions deploy maintenance-monitor
+supabase functions deploy car-recommendation
 ```
 
 Do not configure `SUPABASE_SERVICE_ROLE_KEY` for these functions.
+
+Without the Supabase CLI, deploy the same files from the dashboard:
+**Edge Functions → Deploy a new function → Via Editor**, using the function's
+directory name (e.g. `car-recommendation`) and pasting the contents of
+`supabase/functions/<name>/index.ts`. Set the AI secrets under
+**Project Settings → Edge Functions → Secrets**.
+
+## AI Car Recommendation
+
+The booking dialog now ships a **Rekomendasi AI** panel
+(`lib/widgets/car_recommendation_panel.dart`) that suggests the ideal fleet
+vehicle for a customer's intended use case (trip, passengers, luggage, budget,
+preferences, rental history).
+
+- The client calls the Supabase Edge Function `car-recommendation`, which
+  verifies the caller's JWT (RLS-scoped vehicle reads), builds a strict-JSON
+  prompt for Google Gemini, and validates the returned vehicle ID against the
+  caller's available fleet before responding.
+- The API key lives in Supabase secrets — never in the app build:
+
+  ```bash
+  supabase secrets set AI_API_KEY=<gemini-api-key>
+  supabase secrets set AI_MODEL=<gemini-model-id>   # e.g. gemini-2.0-flash
+  ```
+
+- The recommendation UI is online-only (the search button is disabled in
+  offline mode and errors surface clearly when the AI provider fails).
+- It also requires a real Supabase Auth session (Google login). With the local
+  offline login there is no JWT for the function to verify, so the panel says
+  so instead of calling the server.
+- When running on web, use a fixed port so the Google session survives
+  restarts (`localStorage` is scoped to the origin):
+  `flutter run -d chrome --web-port 3000 --dart-define=...`.
+- The function prefers the request's `apikey` header over the legacy
+  `SUPABASE_ANON_KEY` env var, because migrated projects can leave the legacy
+  key disabled and then authenticated reads fail with a misleading 401. It
+  validates the caller with `auth.getUser(jwt)` explicitly (the server client
+  uses `persistSession: false`, so `getUser()` without a JWT cannot work).
+  If neither the request header nor `SUPABASE_PUBLISHABLE_KEYS` is available,
+  set a secret `PUBLIC_SUPABASE_KEY` with your `sb_publishable_...` value.
+- No PII (NIK/SIM/phone/email/name/plate/VIN) ever leaves the device; only
+  anonymized rental-history context is sent with the request.
 
 ## Security model (Step 2)
 

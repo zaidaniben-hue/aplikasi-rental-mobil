@@ -100,14 +100,13 @@ class _MultiAccountFakeSupabase extends SupabaseService {
   Future<List<Inspection>?> fetchInspections() async => [];
 
   @override
-  Future<bool> upsertVehicle(Vehicle vehicle) async {
+  Future<void> upsertVehicle(Vehicle vehicle) async {
     final uid = session?.user.id;
     if (uid != null) {
       final list = remoteVehiclesByUid.putIfAbsent(uid, () => []);
       list.removeWhere((v) => v.id == vehicle.id);
       list.add(vehicle);
     }
-    return true;
   }
 }
 
