@@ -253,11 +253,26 @@ and never locks you out:
 
 ## Demo accounts
 
-The local demo login is for development only. Demo credentials are intentionally
-simple and must not be used against a production backend. The demo login does
-not create a server session, so it exercises the same UI view modes against
-local data. The login page ships no quick-fill shortcuts and no prefilled
-credentials: demo usernames and passwords must be typed manually.
+The local demo login is for development only. Demo credentials are
+intentionally simple and must not be used against a production backend. The
+login page ships no quick-fill shortcuts and no prefilled credentials: demo
+usernames and passwords must be typed manually.
+
+The email/password form signs in through **Supabase Auth when online**, so a
+demo session behaves like a Google session (sync, AI recommendation, RLS and
+the shared Manajer PIN all work). To enable that, in the Supabase dashboard:
+
+1. Authentication → Providers → enable **Email** sign-in.
+2. Authentication → Users → **Add user** for `kasir@rentdesk.id`,
+   `mekanik@rentdesk.id` and `owner@rentdesk.id` with password `rentdesk123`
+   (auto-confirm the email).
+
+The first online demo login seeds that account's fleet, customers and service
+schedules once (rentals stay local - bookings are created through RPCs). When
+Supabase is unreachable or rejects the credentials, login falls back to
+local-only mode exactly as before, with a small notice when it was rejected
+while online. Without the dashboard setup nothing breaks: the demo simply
+stays local.
 
 ## Checks
 

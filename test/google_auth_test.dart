@@ -15,6 +15,10 @@ class _GoogleFakeSupabaseService extends SupabaseService {
   Session? session;
   Map<String, dynamic>? profile;
   bool signOutCalled = false;
+  bool passwordSignInAccepted = false;
+  int passwordSignInCalls = 0;
+  int seedCalls = 0;
+  String? lastPasswordEmail;
 
   _GoogleFakeSupabaseService({this.connected = true, this.profile}) : super.forTesting();
 
@@ -49,6 +53,31 @@ class _GoogleFakeSupabaseService extends SupabaseService {
   }
 
   @override
+  Future<Session?> signInWithPassword({
+    required String email,
+    required String password,
+  }) async {
+    passwordSignInCalls++;
+    lastPasswordEmail = email;
+    if (!passwordSignInAccepted) {
+      throw Exception('Invalid login credentials');
+    }
+    session = Session(
+      accessToken: 'fake-password-jwt',
+      tokenType: 'bearer',
+      user: User(
+        id: 'password-uid-123',
+        appMetadata: const {'provider': 'email'},
+        userMetadata: const {'full_name': 'Kasir Demo'},
+        aud: 'authenticated',
+        email: email,
+        createdAt: DateTime.now().toIso8601String(),
+      ),
+    );
+    return session;
+  }
+
+  @override
   Future<Map<String, dynamic>?> fetchOrCreateCurrentProfile({
     UserRole preferredRole = UserRole.frontDesk,
   }) async {
@@ -74,8 +103,10 @@ class _GoogleFakeSupabaseService extends SupabaseService {
     required List<MaintenanceRule> rules,
     required List<Rental> rentals,
     required List<Inspection> inspections,
-  }) async =>
-      false;
+  }) async {
+    seedCalls++;
+    return false;
+  }
 
   @override
   Future<List<Vehicle>?> fetchVehicles() async => [];
@@ -98,7 +129,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('LoginView shows Google Sign-In as primary login and expandable local login without demo shortcuts',
+  testWidgets('LoginView shows Google Sign-In plus an always-visible local login form without demo shortcuts',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -120,17 +151,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Masuk dengan Google'), findsOneWidget);
-    expect(find.text('Masuk Mode Offline / Demo'), findsOneWidget);
-    // No demo shortcuts anywhere on the login page.
-    expect(find.text('Pintasan Uji Coba Cepat (Demo):'), findsNothing);
-    expect(find.text('kasir@rentdesk.id'), findsNothing);
 
-    await tester.tap(find.text('Masuk Mode Offline / Demo'));
-    await tester.pumpAndSettle();
+    // The local form is always visible - there is no expander anymore.
+    expect(find.text('Masuk Mode Offline / Demo'), findsNothing);
+    expect(find.text('Nama Pengguna atau Email'), findsOneWidget);
+    expect(find.text('Kata Sandi'), findsOneWidget);
+    expect(find.text('Login'), findsOneWidget);
 
-    // The local login form opens, still without demo chips or prefilled credentials.
-    expect(find.text('Nama Pengguna atau Email (Lokal)'), findsOneWidget);
-    expect(find.text('Masuk Lokal / Offline'), findsOneWidget);
+    // No demo shortcuts and no prefilled credentials anywhere.
     expect(find.text('Pintasan Uji Coba Cepat (Demo):'), findsNothing);
     expect(find.text('kasir@rentdesk.id'), findsNothing);
   });
@@ -184,5 +212,81 @@ void main() {
     expect(err, isNotNull);
     expect(err!.toLowerCase(), contains('offline'));
     expect(state.isAuthenticated, isFalse);
+  });
+
+  test('loginWithPassword falls back to the local demo account when offline', () async {
+    final fakeSupabase = _GoogleFakeSupabaseService(connected: true);
+    final state = AppState(
+      localCacheService: createTestLocalCacheService(),
+      connectivityService: ConnectivityService(customProbe: () async => false),
+      supabaseService: fakeSupabase,
+      enableAutoMonitor: false,
+    );
+    await state.loadInitialData();
+
+    final err = await state.loginWithPassword(
+      usernameOrEmail: 'kasir@rentdesk.id',
+      password: 'rentdesk123',
+      preferredRole: UserRole.frontDesk,
+    );
+
+    expect(err, isNull);
+    expect(state.isAuthenticated, isTrue);
+    expect(state.isGoogleAuthenticated, isFalse); // local mode
+    expect(state.lastLoginNotice, isNull); // genuinely offline: stay silent
+    expect(fakeSupabase.passwordSignInCalls, 0); // never even tried online
+    expect(state.vehicles, isNotEmpty); // demo fleet intact locally
+  });
+
+  test('loginWithPassword falls back with a notice when Supabase rejects the demo credentials online', () async {
+    // connected, but passwordSignInAccepted stays false -> rejected.
+    final fakeSupabase = _GoogleFakeSupabaseService(connected: true);
+    final state = AppState(
+      localCacheService: createTestLocalCacheService(),
+      connectivityService: ConnectivityService(customProbe: () async => true),
+      supabaseService: fakeSupabase,
+      enableAutoMonitor: false,
+    );
+    await state.loadInitialData();
+
+    final err = await state.loginWithPassword(
+      usernameOrEmail: 'kasir@rentdesk.id',
+      password: 'rentdesk123',
+      preferredRole: UserRole.frontDesk,
+    );
+
+    expect(err, isNull); // the local fallback still worked
+    expect(state.isAuthenticated, isTrue);
+    expect(state.isGoogleAuthenticated, isFalse);
+    expect(fakeSupabase.passwordSignInCalls, 1);
+    expect(state.lastLoginNotice, isNotNull);
+    expect(state.lastLoginNotice, contains('lokal'));
+  });
+
+  test('loginWithPassword signs in online and applies the session like Google login', () async {
+    final fakeSupabase = _GoogleFakeSupabaseService(connected: true)
+      ..passwordSignInAccepted = true;
+    final state = AppState(
+      localCacheService: createTestLocalCacheService(),
+      connectivityService: ConnectivityService(customProbe: () async => true),
+      supabaseService: fakeSupabase,
+      enableAutoMonitor: false,
+    );
+    await state.loadInitialData();
+
+    // A bare username resolves to the matching local account's email.
+    final err = await state.loginWithPassword(
+      usernameOrEmail: 'kasir',
+      password: 'rentdesk123',
+      preferredRole: UserRole.frontDesk,
+    );
+
+    expect(err, isNull);
+    expect(state.lastLoginNotice, isNull);
+    expect(state.isAuthenticated, isTrue);
+    expect(state.isGoogleAuthenticated, isTrue); // full online session
+    expect(fakeSupabase.passwordSignInCalls, 1);
+    expect(fakeSupabase.lastPasswordEmail, 'kasir@rentdesk.id');
+    expect(fakeSupabase.seedCalls, 1); // one-time demo fleet seed attempted
   });
 }

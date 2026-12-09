@@ -21,7 +21,6 @@ class _LoginViewState extends State<LoginView> {
   bool _rememberMe = true;
   bool _isLoading = false;
   bool _isGoogleLoading = false;
-  bool _showOfflineLogin = false;
   UserRole _selectedRole = UserRole.frontDesk;
   String? _errorMessage;
 
@@ -92,18 +91,36 @@ class _LoginViewState extends State<LoginView> {
       }
     }
 
-    final success = state.login(
+    if (!mounted) return;
+    // Captured before the await: a successful login swaps this screen out,
+    // but the root messenger survives and still shows the fallback notice.
+    final messenger = ScaffoldMessenger.of(context);
+
+    // Tries Supabase Auth first (online demo) and falls back to the local
+    // account when offline or when the credentials are rejected online.
+    final err = await state.loginWithPassword(
       usernameOrEmail: username,
       password: password,
-      role: _selectedRole,
+      preferredRole: _selectedRole,
       managerPin: managerPin,
     );
 
-    if (!success && mounted) {
-      setState(() {
-        _errorMessage = state.lastAuthError ?? 'Kredensial login tidak valid.';
-        _isLoading = false;
-      });
+    if (err != null) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = err;
+          _isLoading = false;
+        });
+      }
+      return;
+    }
+
+    final notice = state.lastLoginNotice;
+    if (notice != null) {
+      messenger.showSnackBar(SnackBar(content: Text(notice)));
+    }
+    if (mounted) {
+      setState(() => _isLoading = false);
     }
   }
 
@@ -565,116 +582,92 @@ class _LoginViewState extends State<LoginView> {
           ),
           const SizedBox(height: 16),
 
-          // Divider + Offline/Demo fallback toggle
+          // Local email/password login - always visible. Signs in through
+          // Supabase Auth when reachable, falls back to the local demo
+          // account when offline.
+          const Divider(color: AppTheme.border),
+          const SizedBox(height: 14),
+
+          // Username / Email field
+          const Text('Nama Pengguna atau Email', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary)),
+          const SizedBox(height: 6),
+          TextFormField(
+            controller: _usernameController,
+            style: const TextStyle(color: AppTheme.textPrimary, fontSize: 13),
+            decoration: const InputDecoration(
+              hintText: 'nama@rentdesk.id atau username',
+              prefixIcon: Icon(Icons.account_circle_outlined, size: 18, color: AppTheme.textMuted),
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // Password field
+          const Text('Kata Sandi', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary)),
+          const SizedBox(height: 6),
+          TextFormField(
+            controller: _passwordController,
+            obscureText: _obscurePassword,
+            style: const TextStyle(color: AppTheme.textPrimary, fontSize: 13),
+            onFieldSubmitted: (_) => _handleLogin(),
+            decoration: InputDecoration(
+              hintText: '••••••••••••',
+              prefixIcon: const Icon(Icons.lock_outline_rounded, size: 18, color: AppTheme.textMuted),
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                  size: 18,
+                  color: AppTheme.textMuted,
+                ),
+                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+
           Row(
             children: [
-              const Expanded(child: Divider(color: AppTheme.border)),
-              Flexible(
-                flex: 6,
-                child: TextButton.icon(
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppTheme.textMuted,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                  ),
-                  onPressed: () => setState(() => _showOfflineLogin = !_showOfflineLogin),
-                  icon: Icon(
-                    _showOfflineLogin ? Icons.expand_less_rounded : Icons.expand_more_rounded,
-                    size: 16,
-                  ),
-                  label: const Text(
-                    'Masuk Mode Offline / Demo',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-                    overflow: TextOverflow.ellipsis,
-                  ),
+              SizedBox(
+                width: 24,
+                height: 24,
+                child: Checkbox(
+                  value: _rememberMe,
+                  activeColor: AppTheme.primary,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                  onChanged: (val) => setState(() => _rememberMe = val ?? true),
                 ),
               ),
-              const Expanded(child: Divider(color: AppTheme.border)),
+              const SizedBox(width: 8),
+              const Text('Ingat sesi offline', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
             ],
           ),
+          const SizedBox(height: 12),
 
-          if (_showOfflineLogin) ...[
-            const SizedBox(height: 10),
-            // Username / Email field
-            const Text('Nama Pengguna atau Email (Lokal)', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary)),
-            const SizedBox(height: 6),
-            TextFormField(
-              controller: _usernameController,
-              style: const TextStyle(color: AppTheme.textPrimary, fontSize: 13),
-              decoration: const InputDecoration(
-                hintText: 'nama@rentdesk.id atau username',
-                prefixIcon: Icon(Icons.account_circle_outlined, size: 18, color: AppTheme.textMuted),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primary,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
+              onPressed: _isLoading || _isGoogleLoading ? null : _handleLogin,
+              child: _isLoading
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                    )
+                  : const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text('Login', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                        SizedBox(width: 8),
+                        Icon(Icons.arrow_forward_rounded, size: 16),
+                      ],
+                    ),
             ),
-            const SizedBox(height: 12),
-
-            // Password field
-            const Text('Kata Sandi', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12, color: AppTheme.textSecondary)),
-            const SizedBox(height: 6),
-            TextFormField(
-              controller: _passwordController,
-              obscureText: _obscurePassword,
-              style: const TextStyle(color: AppTheme.textPrimary, fontSize: 13),
-              onFieldSubmitted: (_) => _handleLogin(),
-              decoration: InputDecoration(
-                hintText: '••••••••••••',
-                prefixIcon: const Icon(Icons.lock_outline_rounded, size: 18, color: AppTheme.textMuted),
-                suffixIcon: IconButton(
-                  icon: Icon(
-                    _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                    size: 18,
-                    color: AppTheme.textMuted,
-                  ),
-                  onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-
-            Row(
-              children: [
-                SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: Checkbox(
-                    value: _rememberMe,
-                    activeColor: AppTheme.primary,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                    onChanged: (val) => setState(() => _rememberMe = val ?? true),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                const Text('Ingat sesi offline', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-              ],
-            ),
-            const SizedBox(height: 12),
-
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.primary,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-                onPressed: _isLoading || _isGoogleLoading ? null : _handleLogin,
-                child: _isLoading
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                      )
-                    : const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text('Masuk Lokal / Offline', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                          SizedBox(width: 8),
-                          Icon(Icons.arrow_forward_rounded, size: 16),
-                        ],
-                      ),
-              ),
-            ),
-          ],
+          ),
         ],
       ),
     );

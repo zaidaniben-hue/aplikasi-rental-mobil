@@ -204,9 +204,103 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Local-form login (demo & local accounts) that also tries to go online.
+  ///
+  /// When Supabase is reachable the credentials are verified by Supabase Auth
+  /// and the session is applied exactly like a Google login - sync, AI
+  /// recommendation, RLS and the shared Manajer PIN all work - with a one-time
+  /// seed of the demo fleet on the first online login.
+  ///
+  /// On any failure (offline, unknown user, disabled Email provider) it falls
+  /// back to the pre-existing local login, so the demo never breaks. When the
+  /// online attempt was rejected but the local fallback succeeded,
+  /// [lastLoginNotice] is set for the UI to surface.
+  ///
+  /// Returns null on success or a user-facing error message.
+  Future<String?> loginWithPassword({
+    required String usernameOrEmail,
+    required String password,
+    UserRole preferredRole = UserRole.frontDesk,
+    String? managerPin,
+  }) async {
+    lastAuthError = null;
+    lastLoginNotice = null;
+
+    // Same Manajer gate as every other entry point.
+    if (preferredRole == UserRole.manager && !ManagerAccess.verify(managerPin)) {
+      lastAuthError = 'PIN Manajer tidak valid.';
+      return 'PIN Manajer diperlukan untuk masuk ke mode Manajer.';
+    }
+
+    final query = usernameOrEmail.trim().toLowerCase();
+    var onlineRejected = false;
+
+    // Resolve the email for the online attempt: typed addresses are used
+    // as-is, bare usernames map to the matching local account.
+    String? email;
+    if (query.contains('@')) {
+      email = query;
+    } else if (query.isNotEmpty) {
+      final matchIndex = _users.indexWhere(
+        (u) => u.username.toLowerCase() == query || u.email.toLowerCase() == query,
+      );
+      if (matchIndex != -1) email = _users[matchIndex].email;
+    }
+
+    final canTryOnline = email != null &&
+        email.isNotEmpty &&
+        _supabase.isConnected &&
+        !_isOfflineModeForced;
+
+    if (canTryOnline) {
+      final reachable = await _connectivity.checkOnline();
+      _isOnline = reachable;
+      if (reachable) {
+        // The auth-state listener may apply the session first; give it the
+        // same role this call would (mirrors loginWithGoogle).
+        _pendingGoogleRole = preferredRole;
+        try {
+          final session = await _supabase.signInWithPassword(
+            email: email,
+            password: password,
+          );
+          if (session != null) {
+            await _applySupabaseSession(
+              session,
+              preferredRole: preferredRole,
+              seedIfEmpty: true,
+            );
+            return null;
+          }
+          onlineRejected = true;
+        } catch (e) {
+          debugPrint('Password sign-in rejected, falling back to local: $e');
+          onlineRejected = true;
+        }
+      }
+    }
+
+    // Local / offline path: exactly the pre-existing behavior.
+    final success = login(
+      usernameOrEmail: usernameOrEmail,
+      password: password,
+      role: preferredRole,
+      managerPin: managerPin,
+    );
+    if (!success) {
+      return lastAuthError ?? 'Kredensial login tidak valid.';
+    }
+    if (onlineRejected) {
+      lastLoginNotice =
+          'Login online gagal - masuk mode lokal. Periksa Email provider & akun demo di Supabase.';
+    }
+    return null;
+  }
+
   Future<void> _applySupabaseSession(
     Session session, {
     UserRole? preferredRole,
+    bool seedIfEmpty = false,
   }) async {
     if (_isApplyingAuthSession) return;
     _isApplyingAuthSession = true;
@@ -260,6 +354,20 @@ class AppState extends ChangeNotifier {
       _isGoogleAuthenticated = true;
       _isAuthenticated = true;
       _currentTabIndex = 0;
+
+      // First online demo login: push the demo fleet so the workspace looks
+      // the same online as it does in local mode. One-time per owner and
+      // skipped entirely when the account already has data. Rentals and
+      // inspections stay out of it - bookings are created through RPCs.
+      if (seedIfEmpty) {
+        await _supabase.seedDatabaseIfEmpty(
+          vehicles: SeedData.getVehicles(accountScope: activeAccountKey),
+          customers: SeedData.getCustomers(accountScope: activeAccountKey),
+          rules: SeedData.getMaintenanceRules(accountScope: activeAccountKey),
+          rentals: const [],
+          inspections: const [],
+        );
+      }
 
       // Google accounts start completely empty (no mock SeedData) and load
       // only their own cached / Supabase-persisted records.
@@ -361,6 +469,7 @@ class AppState extends ChangeNotifier {
   }) {
     _isGoogleAuthenticated = false;
     lastAuthError = null;
+    lastLoginNotice = null;
     final query = usernameOrEmail.trim().toLowerCase();
     if (query.isEmpty || password.trim().isEmpty) {
       return false;
@@ -459,6 +568,11 @@ class AppState extends ChangeNotifier {
   /// Reason the last [login] attempt was rejected, when it was rejected by the
   /// Manajer PIN gate rather than by bad credentials. Null otherwise.
   String? lastAuthError;
+
+  /// Non-fatal note from [loginWithPassword]: Supabase rejected the online
+  /// attempt (or it was unreachable) and the local fallback was used instead.
+  /// The UI surfaces this so a missing Email-provider setup is noticeable.
+  String? lastLoginNotice;
 
   /// Switches the visible persona.
   ///

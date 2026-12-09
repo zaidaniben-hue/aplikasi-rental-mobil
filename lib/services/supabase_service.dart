@@ -115,6 +115,27 @@ class SupabaseService {
     );
   }
 
+  /// Signs in with an email/password session.
+  ///
+  /// This is how the local/demo login form goes online: the same Supabase
+  /// Auth session a Google login gets, so sync, AI and RLS all work.
+  /// Throws when Supabase rejects the credentials (unknown user, wrong
+  /// password, disabled Email provider) so the caller can fall back to the
+  /// local-only login.
+  Future<Session?> signInWithPassword({
+    required String email,
+    required String password,
+  }) async {
+    if (!isConnected) {
+      throw Exception('Supabase belum terhubung.');
+    }
+    final response = await client.auth.signInWithPassword(
+      email: email,
+      password: password,
+    );
+    return response.session;
+  }
+
   /// Fetches or provisions the authenticated user's profile row.
   ///
   /// Step 2 makes every authenticated account the owner of its workspace.
