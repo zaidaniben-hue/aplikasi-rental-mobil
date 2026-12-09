@@ -211,8 +211,8 @@ visible in `main.dart.js`. It exists so a Kasir/Mekanik session on an unlocked
 screen cannot wander into the Manajer tabs.
 
 - The PIN is requested **on every entry**: the Manajer role chip, the app-bar
-  role popup, and the login form (including the demo *Manajer / Owner* chip and
-  Google login with the Manajer role selected). There is no persistent unlock
+  role popup, and the login form (both local and Google login with the Manajer
+  role selected). There is no persistent unlock
   flag, and leaving the Manajer view never asks for anything.
 - Default PIN: `manajer123`. Override it at build time with
   `--dart-define=MANAGER_PIN=...`, or set the `MANAGER_PIN` env var in Vercel
@@ -256,7 +256,8 @@ and never locks you out:
 The local demo login is for development only. Demo credentials are intentionally
 simple and must not be used against a production backend. The demo login does
 not create a server session, so it exercises the same UI view modes against
-local data.
+local data. The login page ships no quick-fill shortcuts and no prefilled
+credentials: demo usernames and passwords must be typed manually.
 
 ## Checks
 

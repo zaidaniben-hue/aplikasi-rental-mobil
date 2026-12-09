@@ -98,7 +98,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('LoginView shows Google Sign-In as primary login and expandable offline demo section',
+  testWidgets('LoginView shows Google Sign-In as primary login and expandable local login without demo shortcuts',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -121,12 +121,18 @@ void main() {
 
     expect(find.text('Masuk dengan Google'), findsOneWidget);
     expect(find.text('Masuk Mode Offline / Demo'), findsOneWidget);
-    expect(find.text('Kasir Front Desk (4 Tab)'), findsNothing);
+    // No demo shortcuts anywhere on the login page.
+    expect(find.text('Pintasan Uji Coba Cepat (Demo):'), findsNothing);
+    expect(find.text('kasir@rentdesk.id'), findsNothing);
 
     await tester.tap(find.text('Masuk Mode Offline / Demo'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Kasir Front Desk (4 Tab)'), findsOneWidget);
+    // The local login form opens, still without demo chips or prefilled credentials.
+    expect(find.text('Nama Pengguna atau Email (Lokal)'), findsOneWidget);
+    expect(find.text('Masuk Lokal / Offline'), findsOneWidget);
+    expect(find.text('Pintasan Uji Coba Cepat (Demo):'), findsNothing);
+    expect(find.text('kasir@rentdesk.id'), findsNothing);
   });
 
   test('AppState.loginWithGoogle uses server profile for identity but keeps the local UI persona', () async {

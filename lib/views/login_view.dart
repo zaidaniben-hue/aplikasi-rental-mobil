@@ -14,8 +14,8 @@ class LoginView extends StatefulWidget {
 
 class _LoginViewState extends State<LoginView> {
   final _formKey = GlobalKey<FormState>();
-  final _usernameController = TextEditingController(text: 'kasir@rentdesk.id');
-  final _passwordController = TextEditingController(text: 'rentdesk123');
+  final _usernameController = TextEditingController();
+  final _passwordController = TextEditingController();
 
   bool _obscurePassword = true;
   bool _rememberMe = true;
@@ -141,15 +141,6 @@ class _LoginViewState extends State<LoginView> {
         }
       });
     }
-  }
-
-  void _quickFillDemo(UserRole role, String username) {
-    setState(() {
-      _selectedRole = role;
-      _usernameController.text = username;
-      _passwordController.text = 'rentdesk123';
-      _errorMessage = null;
-    });
   }
 
   @override
@@ -683,57 +674,6 @@ class _LoginViewState extends State<LoginView> {
                       ),
               ),
             ),
-            const SizedBox(height: 12),
-
-            // Quick Demo Fill
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppTheme.surfaceInput,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AppTheme.border),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Row(
-                    children: [
-                      Icon(Icons.touch_app_rounded, size: 14, color: AppTheme.primary),
-                      SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          'Pintasan Uji Coba Cepat (Demo):',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.textSecondary),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      _demoChip(
-                        label: 'Kasir Front Desk (4 Tab)',
-                        role: UserRole.frontDesk,
-                        email: 'kasir@rentdesk.id',
-                      ),
-                      _demoChip(
-                        label: 'Koordinator Mekanik (4 Tab)',
-                        role: UserRole.mechanic,
-                        email: 'mekanik@rentdesk.id',
-                      ),
-                      _demoChip(
-                        label: 'Manajer / Owner (6 Tab)',
-                        role: UserRole.manager,
-                        email: 'owner@rentdesk.id',
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
           ],
         ],
       ),
@@ -779,37 +719,6 @@ class _LoginViewState extends State<LoginView> {
               overflow: TextOverflow.ellipsis,
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _demoChip({
-    required String label,
-    required UserRole role,
-    required String email,
-  }) {
-    final isSelected = _usernameController.text.trim().toLowerCase() == email.toLowerCase();
-    return InkWell(
-      onTap: () => _quickFillDemo(role, email),
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: isSelected ? AppTheme.primary.withValues(alpha: 0.18) : AppTheme.surfaceCard,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(
-            color: isSelected ? AppTheme.primary : AppTheme.border,
-            width: isSelected ? 1.5 : 1,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 10,
-            color: isSelected ? AppTheme.textPrimary : AppTheme.textSecondary,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-          ),
         ),
       ),
     );
