@@ -51,10 +51,13 @@ Locally you can dry-run the same build:
 SUPABASE_URL=... SUPABASE_ANON_KEY=... bash scripts/vercel-build.sh
 ```
 
-`vercel.json` serves `index.html`, `flutter_bootstrap.js` and
-`flutter_service_worker.js` with `Cache-Control: no-cache` so a new deploy is
-picked up immediately, caches immutable assets for a year, and falls back to
-`/index.html` for unknown paths.
+`vercel.json` marks the app shell (`index.html`, `flutter_bootstrap.js`,
+`flutter_service_worker.js`, `main.dart.js`, `version.json`) as
+`no-cache, must-revalidate` so a new deploy is picked up immediately. Nothing
+else gets a long-lived cache rule: Flutter's output filenames (`main.dart.js`,
+`canvaskit/…`, `assets/…`) are **not** content-hashed, so caching them as
+immutable would serve a stale bundle after a deploy — Vercel's default
+revalidation applies instead. Unknown paths fall back to `/index.html`.
 
 ## Backend setup
 
