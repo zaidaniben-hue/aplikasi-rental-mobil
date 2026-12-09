@@ -18,7 +18,6 @@ class _LoginViewState extends State<LoginView> {
   final _passwordController = TextEditingController();
 
   bool _obscurePassword = true;
-  bool _rememberMe = true;
   bool _isLoading = false;
   bool _isGoogleLoading = false;
   UserRole _selectedRole = UserRole.frontDesk;
@@ -621,24 +620,6 @@ class _LoginViewState extends State<LoginView> {
                 onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
               ),
             ),
-          ),
-          const SizedBox(height: 10),
-
-          Row(
-            children: [
-              SizedBox(
-                width: 24,
-                height: 24,
-                child: Checkbox(
-                  value: _rememberMe,
-                  activeColor: AppTheme.primary,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                  onChanged: (val) => setState(() => _rememberMe = val ?? true),
-                ),
-              ),
-              const SizedBox(width: 8),
-              const Text('Ingat sesi offline', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-            ],
           ),
           const SizedBox(height: 12),
 
