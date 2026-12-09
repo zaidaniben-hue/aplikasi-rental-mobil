@@ -7,6 +7,7 @@ import '../models/models.dart';
 import '../services/connectivity_service.dart';
 import '../services/local_cache_service.dart';
 import '../services/maintenance_schedule.dart';
+import '../services/manager_access.dart';
 import '../services/mock_data.dart';
 import '../services/privacy_security_service.dart';
 import '../services/rental_pricing.dart';
@@ -161,7 +162,18 @@ class AppState extends ChangeNotifier {
   }
 
   /// Primary login flow using Google OAuth via Supabase Auth.
-  Future<String?> loginWithGoogle({UserRole preferredRole = UserRole.frontDesk}) async {
+  ///
+  /// Entering the Manajer view requires the PIN here too, so the OAuth popup is
+  /// never opened for a request that would be rejected on return.
+  Future<String?> loginWithGoogle({
+    UserRole preferredRole = UserRole.frontDesk,
+    String? managerPin,
+  }) async {
+    if (preferredRole == UserRole.manager && !ManagerAccess.verify(managerPin)) {
+      lastAuthError = 'PIN Manajer tidak valid.';
+      return 'PIN Manajer diperlukan untuk masuk ke mode Manajer.';
+    }
+    lastAuthError = null;
     _pendingGoogleRole = preferredRole;
 
     if (_isOfflineModeForced || !_supabase.isConnected) {
@@ -256,17 +268,99 @@ class AppState extends ChangeNotifier {
       notifyListeners();
 
       await syncWithSupabase();
+      // Pick up the owner's Manajer PIN hash so every signed-in device gates
+      // the same way (skipped when a local change is still queued).
+      unawaited(refreshManagerPin());
     } finally {
       _isApplyingAuthSession = false;
     }
+  }
+
+  // ==========================================
+  // MANAGER VIEW PIN
+  // ==========================================
+
+  /// Pulls the owner's Manajer PIN hash from Supabase.
+  ///
+  /// Precedence: a locally queued change is newer than the server row, so the
+  /// server value is ignored while one is pending. A missing row (or a missing
+  /// `manager_settings` table) keeps whatever this device already has.
+  Future<void> refreshManagerPin() async {
+    if (_disposed) return;
+    if (!_isGoogleAuthenticated || !_supabase.isConnected) return;
+
+    final hasPendingChange = _syncEngine.queue
+        .any((op) => op.type == SyncOperationType.upsertManagerPin);
+    if (hasPendingChange) return;
+
+    final remote = await _supabase.fetchManagerPinHash();
+    // The refresh is often fired unawaited at login; the screen may already
+    // be gone by the time Supabase answers.
+    if (_disposed) return;
+    if (remote == null || remote == ManagerAccess.activeHash) return;
+
+    ManagerAccess.setActiveHash(remote);
+    await _localCache.saveManagerPinHash(remote);
+    if (_disposed) return;
+    notifyListeners();
+  }
+
+  /// Changes the Manajer view PIN.
+  ///
+  /// The new hash takes effect on this device immediately; it is written to
+  /// Supabase when online and queued for sync when not, so an offline change
+  /// still locks this browser right away and reaches other devices later.
+  /// Returns null on success or a user-facing error message.
+  Future<String?> changeManagerPin({
+    required String currentPin,
+    required String newPin,
+    required String confirmPin,
+  }) async {
+    final error = ManagerAccess.validatePinChange(
+      currentPin: currentPin,
+      newPin: newPin,
+      confirmPin: confirmPin,
+    );
+    if (error != null) return error;
+
+    final hash = ManagerAccess.hashPin(newPin);
+    ManagerAccess.setActiveHash(hash);
+    await _localCache.saveManagerPinHash(hash);
+
+    if (!_supabase.isConnected || !_isGoogleAuthenticated) {
+      // Demo / local account with no Supabase session: there is no server row
+      // to sync to, so the gate is enforced on this device only.
+      notifyListeners();
+      return null;
+    }
+
+    try {
+      await _supabase.upsertManagerPinHash(hash);
+    } catch (e) {
+      // Offline or rejected: queue it so this device keeps the new PIN right
+      // away and other devices pick it up on the next successful sync.
+      debugPrint('Manager PIN upsert failed, queued for sync: $e');
+      unawaited(_enqueueAndAttemptSync(
+        SyncOperation(
+          id: const Uuid().v4(),
+          type: SyncOperationType.upsertManagerPin,
+          payload: {'manager_pin_hash': hash},
+          createdAt: DateTime.now(),
+        ),
+      ));
+    }
+    notifyListeners();
+    return null;
   }
 
   bool login({
     required String usernameOrEmail,
     required String password,
     required UserRole role,
+    String? managerPin,
   }) {
     _isGoogleAuthenticated = false;
+    lastAuthError = null;
     final query = usernameOrEmail.trim().toLowerCase();
     if (query.isEmpty || password.trim().isEmpty) {
       return false;
@@ -276,6 +370,16 @@ class AppState extends ChangeNotifier {
     final matchIndex = _users.indexWhere(
       (u) => u.email.toLowerCase() == query || u.username.toLowerCase() == query,
     );
+
+    // The Manajer view is PIN-protected. An existing account keeps its stored
+    // role (below), so gate on the role that login will actually resolve to.
+    final effectiveRole = matchIndex != -1 ? _users[matchIndex].role : role;
+    if (effectiveRole == UserRole.manager && !ManagerAccess.verify(managerPin)) {
+      lastAuthError = managerPin == null || managerPin.trim().isEmpty
+          ? 'Mode Manajer memerlukan PIN. Pilih peran Manajer lalu masukkan PIN-nya.'
+          : 'PIN Manajer tidak valid.';
+      return false;
+    }
 
     if (matchIndex != -1) {
       final matched = _users[matchIndex];
@@ -352,7 +456,21 @@ class AppState extends ChangeNotifier {
   UserRole _currentRole = UserRole.frontDesk;
   UserRole get currentRole => _currentUser?.role ?? _currentRole;
 
-  Future<void> switchActiveRole(UserRole role) async {
+  /// Reason the last [login] attempt was rejected, when it was rejected by the
+  /// Manajer PIN gate rather than by bad credentials. Null otherwise.
+  String? lastAuthError;
+
+  /// Switches the visible persona.
+  ///
+  /// Entering [UserRole.manager] always requires the manager PIN - there is no
+  /// "unlocked" state, so every switch is verified. Returns false (and changes
+  /// nothing) when the PIN is missing or wrong.
+  Future<bool> switchActiveRole(UserRole role, {String? managerPin}) async {
+    if (role == UserRole.manager && !ManagerAccess.verify(managerPin)) {
+      lastAuthError = 'PIN Manajer tidak valid.';
+      return false;
+    }
+    lastAuthError = null;
     _currentRole = role;
     if (_currentUser != null) {
       final current = _currentUser!;
@@ -369,14 +487,25 @@ class AppState extends ChangeNotifier {
     }
     _currentTabIndex = 0;
     notifyListeners();
+    return true;
   }
 
-  void switchUser(AppUser user) {
+  /// Switches to another stored account/persona.
+  ///
+  /// Same Manajer PIN gate as [switchActiveRole]: a stored owner profile cannot
+  /// be used to slip into the Manajer view without the PIN.
+  bool switchUser(AppUser user, {String? managerPin}) {
+    if (user.role == UserRole.manager && !ManagerAccess.verify(managerPin)) {
+      lastAuthError = 'PIN Manajer tidak valid.';
+      return false;
+    }
+    lastAuthError = null;
     _currentUser = user;
     _currentRole = user.role;
     _currentUsername = user.fullName;
     _currentTabIndex = 0;
     notifyListeners();
+    return true;
   }
 
   // Tab Sistem Tetap per Pengguna sesuai Pekerjaannya
@@ -741,6 +870,10 @@ class AppState extends ChangeNotifier {
 
   // Initialize Data (Offline-First: Immediate baseline -> Local Cache -> Auto-Sync)
   Future<void> loadInitialData() async {
+    // 0. Device-level Manajer PIN hash, so the login/role gate is correct from
+    //    the very first frame (verify() is synchronous by design).
+    ManagerAccess.setActiveHash(await _localCache.loadManagerPinHash());
+
     // 1. Instant local baseline render so UI never blocks
     _seedAccountBaseline(accountScope: activeAccountKey);
     notifyListeners();
@@ -1029,6 +1162,14 @@ class AppState extends ChangeNotifier {
           final customerId = op.payload['customer_id'].toString();
           final ok = await _supabase.anonymizeCustomerPii(customerId);
           return ok ? null : const SyncFailure('Gagal menganonimkan data pelanggan.');
+
+        case SyncOperationType.upsertManagerPin:
+          final hash = op.payload['manager_pin_hash']?.toString().trim() ?? '';
+          if (hash.isEmpty) {
+            return const SyncFailure('Payload PIN Manajer kosong dan tidak dapat diproses ulang.', permanent: true);
+          }
+          await _supabase.upsertManagerPinHash(hash);
+          return null;
       }
     } catch (e) {
       debugPrint('Sync operation ${op.type.code} failed: $e');

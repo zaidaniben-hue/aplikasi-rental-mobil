@@ -7,6 +7,7 @@ import 'package:rentdesk/main.dart';
 import 'package:rentdesk/models/models.dart';
 import 'package:rentdesk/providers/app_state.dart';
 import 'package:rentdesk/services/connectivity_service.dart';
+import 'package:rentdesk/services/manager_access.dart';
 import 'package:rentdesk/services/supabase_service.dart';
 import 'support/test_cache.dart';
 
@@ -122,6 +123,22 @@ class _MultiAccountFakeSupabase extends SupabaseService {
     }
   }
 
+  final Map<String, String> remotePinHashByUid = {};
+
+  @override
+  Future<String?> fetchManagerPinHash() async {
+    final uid = session?.user.id;
+    if (uid == null) return null;
+    return remotePinHashByUid[uid];
+  }
+
+  @override
+  Future<void> upsertManagerPinHash(String hash) async {
+    final uid = session?.user.id;
+    if (uid == null) return;
+    remotePinHashByUid[uid] = hash;
+  }
+
   @override
   Future<void> deleteMaintenanceRules(List<String> ruleIds) async {
     final uid = session?.user.id;
@@ -147,7 +164,10 @@ void main() {
 
     // 1. Account A logs in via Google -> starts completely empty (0 mock vehicles/customers)
     fakeSupabase.setGoogleUser('uid-alice', 'alice@gmail.com', 'Alice');
-    await state.loginWithGoogle(preferredRole: UserRole.manager);
+    await state.loginWithGoogle(
+      preferredRole: UserRole.manager,
+      managerPin: ManagerAccess.fallbackPin,
+    );
     expect(state.activeAccountKey, 'alice@gmail.com');
     expect(state.vehicles, isEmpty);
     expect(state.customers, isEmpty);
@@ -185,7 +205,10 @@ void main() {
     // 3. Switch back to Account A -> Alice's real vehicle is restored from Alice's isolated DB
     state.logout();
     fakeSupabase.setGoogleUser('uid-alice', 'alice@gmail.com', 'Alice');
-    await state.loginWithGoogle(preferredRole: UserRole.manager);
+    await state.loginWithGoogle(
+      preferredRole: UserRole.manager,
+      managerPin: ManagerAccess.fallbackPin,
+    );
     expect(state.vehicles.length, 1);
     expect(state.vehicles.any((v) => v.plateNumber == 'B 9999 ALI'), isTrue);
   });
@@ -217,8 +240,12 @@ void main() {
     expect(state.activeTabs, [AppTabType.maintenance, AppTabType.fleet, AppTabType.inspection, AppTabType.aiAnalytics]);
     expect(state.canViewCustomerPii, isFalse);
 
-    // Switch same account to Role 3: Manajer
-    await state.switchActiveRole(UserRole.manager);
+    // Switch same account to Role 3: Manajer (PIN-protected)
+    final enteredManager = await state.switchActiveRole(
+      UserRole.manager,
+      managerPin: ManagerAccess.fallbackPin,
+    );
+    expect(enteredManager, isTrue);
     expect(state.currentRole, UserRole.manager);
     expect(state.activeTabs.length, 6);
     expect(state.canManageRetention, isTrue);

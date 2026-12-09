@@ -18,7 +18,8 @@ enum SyncOperationType {
   upsertCustomer('upsert_customer', 'Simpan Data Pelanggan'),
   upsertMaintenanceRule('upsert_maintenance_rule', 'Simpan Jadwal Servis'),
   deleteMaintenanceRule('delete_maintenance_rule', 'Hapus Jadwal Servis'),
-  anonymizeCustomerPii('anonymize_customer_pii', 'Anonimisasi PII Retensi');
+  anonymizeCustomerPii('anonymize_customer_pii', 'Anonimisasi PII Retensi'),
+  upsertManagerPin('upsert_manager_pin', 'Simpan PIN Manajer');
 
   final String code;
   final String label;
@@ -189,6 +190,44 @@ class LocalCacheService {
       await prefs.remove(key);
     }
     return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Manager-view PIN (device-level, deliberately NOT account-scoped)
+  // ---------------------------------------------------------------------------
+  // Only the SHA-256 hash is stored, and it must survive logout so the gate
+  // keeps working on this browser. `clearAll` therefore never touches it.
+
+  static const String _managerPinHashKey = 'rentdesk_manager_pin_hash_v1';
+
+  /// Stores the PIN hash for this device. A null/blank hash clears it (back to
+  /// the build-time default PIN).
+  Future<void> saveManagerPinHash(String? hash) async {
+    final prefs = await _prefs();
+    if (prefs == null) return;
+    final trimmed = hash?.trim() ?? '';
+    try {
+      if (trimmed.isEmpty) {
+        await prefs.remove(_managerPinHashKey);
+      } else {
+        await prefs.setString(_managerPinHashKey, trimmed);
+      }
+    } catch (e) {
+      debugPrint('LocalCacheService saveManagerPinHash error: $e');
+    }
+  }
+
+  /// Returns the PIN hash stored on this device, or null when none is set.
+  Future<String?> loadManagerPinHash() async {
+    final prefs = await _prefs();
+    if (prefs == null) return null;
+    try {
+      final value = prefs.getString(_managerPinHashKey)?.trim() ?? '';
+      return value.isEmpty ? null : value;
+    } catch (e) {
+      debugPrint('LocalCacheService loadManagerPinHash error: $e');
+      return null;
+    }
   }
 
   Future<Uint8List?> _key() => _keyStore.getOrCreateKey();

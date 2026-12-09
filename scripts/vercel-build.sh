@@ -29,10 +29,21 @@ if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_ANON_KEY:-}" ]; then
   echo "WARNING: SUPABASE_URL / SUPABASE_ANON_KEY are not set; the app will deploy in offline/demo mode." >&2
 fi
 
+DART_DEFINES=(
+  --dart-define="SUPABASE_URL=${SUPABASE_URL:-}"
+  --dart-define="SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-}"
+)
+# Optional. Only pass it when non-empty: an empty --dart-define would override
+# the compiled-in default and lock the Manajer view for everybody.
+if [ -n "${MANAGER_PIN:-}" ]; then
+  echo "==> Using a custom MANAGER_PIN from the environment"
+  DART_DEFINES+=(--dart-define="MANAGER_PIN=${MANAGER_PIN}")
+else
+  echo "==> MANAGER_PIN not set; using the build-time default PIN" >&2
+fi
+
 echo "==> flutter build web --release"
-flutter build web --release \
-  --dart-define=SUPABASE_URL="${SUPABASE_URL:-}" \
-  --dart-define=SUPABASE_ANON_KEY="${SUPABASE_ANON_KEY:-}"
+flutter build web --release "${DART_DEFINES[@]}"
 
 echo "==> Build output:"
 ls -la build/web

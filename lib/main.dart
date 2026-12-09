@@ -19,6 +19,7 @@ import 'shell/intents.dart';
 import 'shell/nav_item.dart';
 import 'shell/offline_banner.dart';
 import 'shell/role_switcher.dart';
+import 'shell/manager_pin_dialog.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -148,7 +149,7 @@ class MainShell extends StatelessWidget {
                     borderRadius: BorderRadius.circular(10),
                     side: const BorderSide(color: AppTheme.border),
                   ),
-                  onSelected: (role) => state.switchActiveRole(role),
+                  onSelected: (role) => _switchRole(context, state, role),
                   itemBuilder: (ctx) => [
                     const PopupMenuItem<UserRole>(
                       enabled: false,
@@ -418,6 +419,22 @@ class MainShell extends StatelessWidget {
           );
       }
     }).toList();
+  }
+
+  /// App-bar role popup: the Manajer persona asks for the PIN first.
+  Future<void> _switchRole(BuildContext context, AppState state, UserRole role) async {
+    String? pin;
+    if (role == UserRole.manager) {
+      pin = await showManagerPinDialog(context);
+      if (pin == null) return;
+    }
+
+    final ok = await state.switchActiveRole(role, managerPin: pin);
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('PIN Manajer tidak valid.')),
+      );
+    }
   }
 
   void _confirmLogout(BuildContext context, AppState state) {

@@ -202,6 +202,42 @@ preferences, rental history).
 - On web the cache is memory-only (`localStorage` is not written), so a page
   reload re-syncs from the backend.
 
+## Manager view PIN
+
+The Manajer view mode (reports, PII retention, fleet pricing) is gated by a
+PIN. It is a **screen lock, not a data boundary**: every role already reads the
+same owner-scoped rows through Supabase RLS, and the compiled default is
+visible in `main.dart.js`. It exists so a Kasir/Mekanik session on an unlocked
+screen cannot wander into the Manajer tabs.
+
+- The PIN is requested **on every entry**: the Manajer role chip, the app-bar
+  role popup, and the login form (including the demo *Manajer / Owner* chip and
+  Google login with the Manajer role selected). There is no persistent unlock
+  flag, and leaving the Manajer view never asks for anything.
+- Default PIN: `manajer123`. Override it at build time with
+  `--dart-define=MANAGER_PIN=...`, or set the `MANAGER_PIN` env var in Vercel
+  (passed through by `scripts/vercel-build.sh` only when non-empty). An empty
+  PIN fails closed.
+- Only the **SHA-256 hash** is persisted: in the browser cache (survives
+  logout, global rather than per-account) and in the `manager_settings` table
+  (one row per owner, owner-only RLS).
+- Changing the PIN requires the current one plus a confirmation, minimum 4
+  characters. The form lives in the third tab **"PIN Manajer"** of the
+  Offline-First & Privacy dialog and is visible only while the Manajer persona
+  is active. The new PIN takes effect immediately on this device; it is written
+  to Supabase when online and queued as an `upsertManagerPin` sync operation
+  when not, so it reaches the other devices later.
+- On Google sign-in the server value is fetched and applied, except while a
+  local change is still queued (the local change is newer).
+
+Run this once in the Supabase SQL editor (re-runnable) before changing the PIN
+with a Google session — without it the app keeps using the local/default PIN
+and never locks you out:
+
+```sql
+-- supabase/migrations/20261209000000_manager_settings.sql
+```
+
 ## Sync resilience
 
 - A failed Supabase read (`null`) is never treated as "the account has no

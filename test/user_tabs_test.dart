@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:rentdesk/main.dart';
 import 'package:rentdesk/models/models.dart';
 import 'package:rentdesk/providers/app_state.dart';
+import 'package:rentdesk/services/manager_access.dart';
 
 void main() {
   group('Per-User Tab System Tests (Job-based fixed tabs, no admin)', () {
@@ -102,7 +103,11 @@ void main() {
       expect(state.activeTabs, contains(AppTabType.maintenance));
       expect(state.activeTabs.contains(AppTabType.rental), isFalse);
 
-      state.switchUser(ownerUser);
+      // The Manajer persona is PIN-protected: without it, nothing changes.
+      expect(state.switchUser(ownerUser), isFalse);
+      expect(state.currentRole, UserRole.mechanic);
+
+      expect(state.switchUser(ownerUser, managerPin: ManagerAccess.fallbackPin), isTrue);
       expect(state.activeTabs.length, 6);
       expect(state.activeTabs, contains(AppTabType.reports));
     });

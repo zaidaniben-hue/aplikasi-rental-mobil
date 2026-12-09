@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/models.dart';
 import '../providers/app_state.dart';
+import '../shell/manager_pin_dialog.dart';
 import '../theme/app_theme.dart';
 
 class LoginView extends StatefulWidget {
@@ -78,15 +79,29 @@ class _LoginViewState extends State<LoginView> {
 
     if (!mounted) return;
     final state = context.read<AppState>();
+
+    // The Manajer view is PIN-protected: ask before attempting the login.
+    String? managerPin;
+    if (_selectedRole == UserRole.manager) {
+      managerPin = await showManagerPinDialog(context);
+      if (managerPin == null || !mounted) {
+        if (mounted) {
+          setState(() => _isLoading = false);
+        }
+        return;
+      }
+    }
+
     final success = state.login(
       usernameOrEmail: username,
       password: password,
       role: _selectedRole,
+      managerPin: managerPin,
     );
 
     if (!success && mounted) {
       setState(() {
-        _errorMessage = 'Kredensial login tidak valid.';
+        _errorMessage = state.lastAuthError ?? 'Kredensial login tidak valid.';
         _isLoading = false;
       });
     }
@@ -99,7 +114,24 @@ class _LoginViewState extends State<LoginView> {
     });
 
     final state = context.read<AppState>();
-    final err = await state.loginWithGoogle(preferredRole: _selectedRole);
+
+    // Never open the Google popup for a Manajer request that the PIN gate
+    // would reject on the way back.
+    String? managerPin;
+    if (_selectedRole == UserRole.manager) {
+      managerPin = await showManagerPinDialog(context);
+      if (managerPin == null || !mounted) {
+        if (mounted) {
+          setState(() => _isGoogleLoading = false);
+        }
+        return;
+      }
+    }
+
+    final err = await state.loginWithGoogle(
+      preferredRole: _selectedRole,
+      managerPin: managerPin,
+    );
 
     if (mounted) {
       setState(() {

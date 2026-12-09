@@ -539,6 +539,54 @@ class SupabaseService {
     }).eq('vehicle_id', vehicleId).eq('service_type', serviceType);
   }
 
+  /// Reads the stored Manajer-view PIN hash for the signed-in owner.
+  ///
+  /// Returns `null` when there is no row, when Supabase is not configured, or
+  /// when the `manager_settings` table has not been created yet - the caller
+  /// then falls back to the local cache / build-time PIN, so a missing
+  /// migration can never lock anyone out of the app.
+  Future<String?> fetchManagerPinHash() async {
+    if (!isConnected || currentAuthUser == null) return null;
+    try {
+      final rows = await client
+          .from('manager_settings')
+          .select('manager_pin_hash')
+          .limit(1);
+      if (rows.isEmpty) return null;
+      final hash = rows.first['manager_pin_hash']?.toString().trim() ?? '';
+      return hash.isEmpty ? null : hash;
+    } catch (e) {
+      debugPrint('Supabase fetchManagerPinHash error: $e');
+      return null;
+    }
+  }
+
+  /// Stores the Manajer-view PIN hash for the signed-in owner.
+  ///
+  /// Throws on failure so an offline/rejected change can be queued for sync
+  /// instead of being reported as saved.
+  Future<void> upsertManagerPinHash(String hash) async {
+    if (!isConnected) {
+      throw Exception('Supabase belum terhubung.');
+    }
+    final uid = currentAuthUser?.id;
+    if (uid == null || uid.isEmpty) {
+      throw Exception('Sesi Supabase tidak ditemukan.');
+    }
+    final trimmed = hash.trim();
+    if (trimmed.isEmpty) {
+      throw Exception('Hash PIN Manajer kosong.');
+    }
+    await client.from('manager_settings').upsert(
+      {
+        'owner_id': uid,
+        'manager_pin_hash': trimmed,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      onConflict: 'owner_id',
+    );
+  }
+
   /// Log Physical Maintenance to maintenance_logs
   Future<bool> logMaintenance({
     required String id,

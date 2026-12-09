@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rentdesk/models/models.dart';
 import 'package:rentdesk/providers/app_state.dart';
 import 'package:rentdesk/services/connectivity_service.dart';
+import 'package:rentdesk/services/manager_access.dart';
 import 'package:rentdesk/services/privacy_security_service.dart';
 import 'package:rentdesk/services/supabase_service.dart';
 import 'support/test_cache.dart';
@@ -212,7 +213,12 @@ void main() {
       await state.loadInitialData();
 
       // Sign in to Owner's isolated account first
-      state.login(usernameOrEmail: 'owner@rentdesk.id', password: 'rentdesk123', role: UserRole.manager);
+      state.login(
+        usernameOrEmail: 'owner@rentdesk.id',
+        password: 'rentdesk123',
+        role: UserRole.manager,
+        managerPin: ManagerAccess.fallbackPin,
+      );
 
       // Add an expired customer inside this account's database
       final expiredCust = Customer(
@@ -230,8 +236,12 @@ void main() {
       expect(state.anonymizeCustomerPii('cust-expired-01'), isNotNull);
       expect(state.purgeExpiredCustomerPii(), 0);
 
-      // Manager role on this account can purge expired PII
-      await state.switchActiveRole(UserRole.manager);
+      // Manager role on this account can purge expired PII (PIN-protected)
+      final enteredManager = await state.switchActiveRole(
+        UserRole.manager,
+        managerPin: ManagerAccess.fallbackPin,
+      );
+      expect(enteredManager, isTrue);
       final purgedCount = state.purgeExpiredCustomerPii();
       expect(purgedCount, 1);
 

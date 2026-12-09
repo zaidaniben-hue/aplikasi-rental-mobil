@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import '../models/models.dart';
 import '../providers/app_state.dart';
+import '../services/manager_access.dart';
 import '../services/privacy_security_service.dart';
 import '../theme/app_theme.dart';
 
@@ -26,10 +28,27 @@ class _SyncAndPrivacyDialog extends StatefulWidget {
 class _SyncAndPrivacyDialogState extends State<_SyncAndPrivacyDialog> {
   final Set<String> _revealedCustomerIds = {};
 
+  // Manajer PIN tab (only rendered while the Manajer persona is active).
+  final _currentPinController = TextEditingController();
+  final _newPinController = TextEditingController();
+  final _confirmPinController = TextEditingController();
+  String? _pinError;
+  bool _savingPin = false;
+
+  @override
+  void dispose() {
+    _currentPinController.dispose();
+    _newPinController.dispose();
+    _confirmPinController.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final df = DateFormat('dd MMM yyyy, HH:mm:ss');
+    final isManager = state.currentRole == UserRole.manager;
+    final tabCount = isManager ? 3 : 2;
 
     return AlertDialog(
       backgroundColor: AppTheme.surfaceCard,
@@ -76,7 +95,7 @@ class _SyncAndPrivacyDialogState extends State<_SyncAndPrivacyDialog> {
         height: 440,
         child: DefaultTabController(
           initialIndex: widget.initialTab,
-          length: 2,
+          length: tabCount,
           child: Column(
             children: [
               Container(
@@ -85,14 +104,16 @@ class _SyncAndPrivacyDialogState extends State<_SyncAndPrivacyDialog> {
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: AppTheme.border),
                 ),
-                child: const TabBar(
+                child: TabBar(
                   indicatorColor: AppTheme.primary,
                   labelColor: AppTheme.primaryLight,
                   unselectedLabelColor: AppTheme.textMuted,
-                  labelStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                   tabs: [
-                    Tab(icon: Icon(Icons.cloud_sync_rounded, size: 16), text: 'Offline-First & Sync'),
-                    Tab(icon: Icon(Icons.verified_user_outlined, size: 16), text: 'Keamanan NIK/KTP/SIM'),
+                    const Tab(icon: Icon(Icons.cloud_sync_rounded, size: 16), text: 'Offline-First & Sync'),
+                    const Tab(icon: Icon(Icons.verified_user_outlined, size: 16), text: 'Keamanan NIK/KTP/SIM'),
+                    if (isManager)
+                      const Tab(icon: Icon(Icons.pin_outlined, size: 16), text: 'PIN Manajer'),
                   ],
                 ),
               ),
@@ -102,6 +123,7 @@ class _SyncAndPrivacyDialogState extends State<_SyncAndPrivacyDialog> {
                   children: [
                     _buildOfflineSyncTab(context, state, df),
                     _buildPrivacyRetentionTab(context, state, df),
+                    if (isManager) _buildManagerPinTab(context, state),
                   ],
                 ),
               ),
@@ -499,6 +521,149 @@ class _SyncAndPrivacyDialogState extends State<_SyncAndPrivacyDialog> {
               ),
             );
           }),
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Manajer PIN tab (visible only while the Manajer persona is active)
+  // ---------------------------------------------------------------------------
+
+  Widget _pinField(TextEditingController controller, String label) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.textPrimary)),
+        const SizedBox(height: 4),
+        TextField(
+          controller: controller,
+          obscureText: true,
+          style: const TextStyle(fontSize: 13, letterSpacing: 2, color: AppTheme.textPrimary),
+          decoration: InputDecoration(
+            isDense: true,
+            filled: true,
+            fillColor: AppTheme.surfaceInput,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: const BorderSide(color: AppTheme.border),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: const BorderSide(color: AppTheme.border),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: const BorderSide(color: AppTheme.primary),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _saveManagerPin(AppState state) async {
+    setState(() {
+      _savingPin = true;
+      _pinError = null;
+    });
+
+    final error = await state.changeManagerPin(
+      currentPin: _currentPinController.text,
+      newPin: _newPinController.text,
+      confirmPin: _confirmPinController.text,
+    );
+
+    if (!mounted) return;
+    setState(() => _savingPin = false);
+
+    if (error != null) {
+      setState(() => _pinError = error);
+      return;
+    }
+
+    _currentPinController.clear();
+    _newPinController.clear();
+    _confirmPinController.clear();
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        backgroundColor: AppTheme.success,
+        content: Text('PIN Manajer berhasil diperbarui dan langsung berlaku.'),
+      ),
+    );
+  }
+
+  Widget _buildManagerPinTab(BuildContext context, AppState state) {
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppTheme.primary.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppTheme.primary.withValues(alpha: 0.35)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'PIN untuk Mode Tampilan Manajer',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.primaryLight),
+                ),
+                const SizedBox(height: 6),
+                _policyLine(
+                  Icons.shield_outlined,
+                  'PIN diminta setiap kali masuk ke tab Manajer (laporan, retensi PII, pengaturan armada).',
+                ),
+                _policyLine(
+                  Icons.password_outlined,
+                  ManagerAccess.hasCustomPin
+                      ? 'Status: PIN kustom aktif. Hanya hash-nya yang disimpan (Supabase + perangkat ini).'
+                      : 'Status: masih memakai PIN bawaan build. Ganti sekarang agar PIN default tidak dipakai.',
+                ),
+                _policyLine(
+                  Icons.devices_outlined,
+                  'Berlaku di semua perangkat yang masuk dengan akun ini. Saat offline, perubahan tetap aktif '
+                  'di perangkat ini dan dikirim ke server pada sinkronisasi berikutnya.',
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          _pinField(_currentPinController, 'PIN Saat Ini'),
+          const SizedBox(height: 8),
+          _pinField(_newPinController, 'PIN Baru (min. ${ManagerAccess.minLength} karakter)'),
+          const SizedBox(height: 8),
+          _pinField(_confirmPinController, 'Ulangi PIN Baru'),
+          if (_pinError != null) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Icon(Icons.error_outline, size: 14, color: AppTheme.danger),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(_pinError!, style: const TextStyle(fontSize: 11, color: AppTheme.danger)),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppTheme.primaryLight,
+              side: const BorderSide(color: AppTheme.primary),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            ),
+            icon: _savingPin
+                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.5))
+                : const Icon(Icons.save_outlined, size: 14),
+            label: Text(_savingPin ? 'Menyimpan...' : 'Simpan PIN', style: const TextStyle(fontSize: 11)),
+            onPressed: _savingPin ? null : () => _saveManagerPin(state),
+          ),
         ],
       ),
     );
